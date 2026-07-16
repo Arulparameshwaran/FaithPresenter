@@ -1,0 +1,25 @@
+import {BrowserWindow} from "electron";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {loadRenderer} from "../config/renderer.js";
+
+const __filename=fileURLToPath(import.meta.url);
+const __dirname=path.dirname(__filename);
+
+export async function createControlWindow(){
+    const window=new BrowserWindow({
+        width:1400,
+        height:900,
+        minWidth:1000,
+        minHeight:700,
+        autoHideMenuBar:true,
+        title:"FaithPresenter",
+        webPreferences:{
+            preload:path.join(__dirname,"../preload/preload.js"),
+            contextIsolation:true,
+            nodeIntegration:false,
+        },
+    });
+    await loadRenderer(window);
+    return window;
+}
