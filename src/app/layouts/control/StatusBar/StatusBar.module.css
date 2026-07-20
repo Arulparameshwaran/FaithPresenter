@@ -1,0 +1,4 @@
+.statusbar{
+    grid-area:status;
+    border-top:1px solid #2f2f2f;
+}

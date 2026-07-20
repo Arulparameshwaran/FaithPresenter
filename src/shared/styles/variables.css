@@ -1,0 +1,25 @@
+:root{
+    /* Layout */
+    --toolbar-height:64px;
+    --statusbar-height:28px;
+    --sidebar-width:250px;
+    --chapter-panel-width:220px;
+    
+    /* Colors (Dark Theme)*/
+    --color-background:#1e1e1e;
+    --color-surface:#252526;
+    --color-border:#3c3c3c;
+    --color-text:#f3f3f3;
+    --color-text-secondary:#b3b3b3;
+    
+    /* Spacing */
+    --spacing-xs:4px;
+    --spacing-sm:8px;
+    --spacing-md:16px;
+    --spacing-lg:24px;
+    --spacing-xl:32px;
+    
+    /* Border Radius */
+    --radius-sm:4px;
+    --radius-md:8px;
+}

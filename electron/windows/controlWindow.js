@@ -20,6 +20,6 @@ export async function createControlWindow(){
             nodeIntegration:false,
         },
     });
-    await loadRenderer(window);
+    await loadRenderer(window,"control");
     return window;
 }

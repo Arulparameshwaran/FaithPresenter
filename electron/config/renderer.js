@@ -11,11 +11,11 @@ const PROD_INDEX=path.join(
     __dirname,
     "../../dist/index.html");
 
-    export async function loadRenderer(window){
+    export async function loadRenderer(window,windowtype){
         if(isDev){
-            await window.loadURL(DEV_SERVER_URL);
+            await window.loadURL(`${DEV_SERVER_URL}/?window=${windowtype}`);
         }else{
-            await window.loadFile(PROD_INDEX);
+            await window.loadFile(PROD_INDEX,{search:`window=${windowtype}`});
         }
         
     }

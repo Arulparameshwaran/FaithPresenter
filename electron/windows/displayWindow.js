@@ -20,6 +20,6 @@ export async function createDisplayWindow(){
             nodeIntegration:false,
         },
     });
-    await loadRenderer(window);
+    await loadRenderer(window,"display");
     return window;
 }
