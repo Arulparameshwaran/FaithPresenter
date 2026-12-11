@@ -1,0 +1,10 @@
+[
+  {
+    "id": "ta_imported",
+    "name": "தமிழ் பைபிள் (இறக்குமதி)",
+    "short": "Tamil Imported",
+    "lang": "ta",
+    "source": "local",
+    "dir": "ta_imported"
+  }
+]

@@ -1,0 +1,255 @@
+.scene{
+    position:absolute;
+    inset:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    perspective:140vmin;
+}
+.bookShadow{
+    position:absolute;
+    left:50%;
+    top:50%;
+    width:62%;
+    height:9%;
+    transform:translate(-50%,45%);
+    background:radial-gradient(ellipse at center,rgba(0,0,0,0.65),transparent 70%);
+    filter:blur(10px);
+    z-index:0;
+}
+.book{
+    position:relative;
+    z-index:1;
+    width:min(44vw,620px);
+    aspect-ratio:37/25;
+    transform-style:preserve-3d;
+    transform:rotateX(7deg) rotateY(-9deg);
+}
+/* ---- Covers: black leather boards, larger than the page block ---- */
+.boardLeft,.boardRight{
+    position:absolute;
+    top:0;
+    width:50%;
+    height:100%;
+    z-index:1;
+    background:
+        linear-gradient(to bottom,rgba(255,255,255,0.08),transparent 16%),
+        linear-gradient(165deg,#222 0%,#0d0d0d 45%,#020202 100%);
+    box-shadow:
+        inset 0 0 0 0.2vmin rgba(255,255,255,0.06),
+        inset 0 -1.6vmin 2.4vmin rgba(0,0,0,0.65),
+        inset 0.6vmin 0 1.6vmin rgba(0,0,0,0.4),
+        6px 10px 28px rgba(0,0,0,0.6);
+}
+.boardLeft{
+    left:0;
+    border-radius:0.6vmin 0 0 0.6vmin;
+}
+.boardRight{
+    right:0;
+    border-radius:0 0.6vmin 0.6vmin 0;
+}
+/* ---- Page block: inset so the black cover frames it ---- */
+.pages{
+    position:absolute;
+    top:4%;
+    bottom:4%;
+    left:6%;
+    right:6%;
+    transform-style:preserve-3d;
+}
+/* Page-block thickness: extruded paper edges on fore-edge and bottom */
+.edgeRight,.edgeBottom{
+    position:absolute;
+    pointer-events:none;
+    background:repeating-linear-gradient(
+        to bottom,
+        #efe8d2 0px,
+        #d9cdb0 1.5px,
+        #f4ecd8 2.5px,
+        #e2d6b8 4px
+    );
+}
+.edgeRight{
+    top:0;
+    bottom:0;
+    left:100%;
+    width:1.1vmin;
+    transform-origin:left center;
+    transform:rotateY(90deg);
+}
+.edgeBottom{
+    left:0;
+    right:0;
+    top:100%;
+    height:1.1vmin;
+    transform-origin:center top;
+    transform:rotateX(-90deg);
+    background:repeating-linear-gradient(
+        to right,
+        #efe8d2 0px,
+        #d9cdb0 1.5px,
+        #f4ecd8 2.5px,
+        #e2d6b8 4px
+    );
+}
+/* Page-block edges: layered paper lines on the fore-edge and bottom */
+.pages::after,
+.pages::before{
+    content:"";
+    position:absolute;
+    pointer-events:none;
+}
+.pages::after{
+    top:0;
+    bottom:0;
+    right:-0.7%;
+    width:0.7%;
+    background:repeating-linear-gradient(
+        to bottom,
+        #efe8d2 0px,
+        #d9cdb0 1px,
+        #f4ecd8 2px,
+        #e2d6b8 3px
+    );
+    border-radius:0 2px 2px 0;
+    box-shadow:1px 0 3px rgba(0,0,0,0.35);
+}
+.pages::before{
+    left:0;
+    right:0;
+    bottom:-0.7%;
+    height:0.7%;
+    background:repeating-linear-gradient(
+        to right,
+        #efe8d2 0px,
+        #d9cdb0 1px,
+        #f4ecd8 2px,
+        #e2d6b8 3px
+    );
+    border-radius:0 0 2px 2px;
+    box-shadow:0 1px 3px rgba(0,0,0,0.35);
+}
+/* ---- Leaves: half-page sheets hinged on the spine ---- */
+.leaf{
+    position:absolute;
+    top:0;
+    left:50%;
+    width:50%;
+    height:100%;
+    transform-origin:left center;
+    transform-style:preserve-3d;
+    animation:leafSeq var(--leaf-dur,1.6s) cubic-bezier(.45,.05,.35,1) infinite both;
+    animation-delay:var(--d,0s);
+}
+.faceFront,.faceBack{
+    position:absolute;
+    inset:0;
+    backface-visibility:hidden;
+    border-radius:0 0.4vmin 0.4vmin 0;
+    overflow:hidden;
+    box-shadow:0 0.3vmin 0.8vmin rgba(0,0,0,0.18);
+}
+.faceBack{
+    transform:rotateY(180deg);
+    border-radius:0.4vmin 0 0 0.4vmin;
+}
+.leafFace{
+    position:absolute;
+    inset:0;
+    /* Center the content block on the page, biased toward the top */
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    padding:7% 7% 16% 7%;
+    background-color:#f8f4e6;
+    background-image:linear-gradient(to right,#efe8d2,#f8f4e6 12%,#fbf7ea 88%,#e6dcc0);
+    color:#4a3f30;
+    font-family:"Noto Serif Tamil","Noto Sans Tamil","Latha","Nirmala UI",Georgia,serif;
+    font-size:clamp(6px,0.5vw,10px);
+    line-height:1.45;
+    text-align:justify;
+}
+/* Spine-side shading so pages look curved into the gutter */
+.faceFront .leafFace{
+    box-shadow:inset 1.4vmin 0 1.8vmin -1.2vmin rgba(70,50,25,0.22);
+}
+.faceBack .leafFace{
+    box-shadow:inset -1.4vmin 0 1.8vmin -1.2vmin rgba(70,50,25,0.22);
+    background-image:linear-gradient(to left,#efe8d2,#f8f4e6 12%,#fbf7ea 88%,#e6dcc0);
+}
+/* Custom page text: centered, auto-fitted, clipped to the page */
+.leafFaceCenter{
+    text-align:center;
+    overflow:hidden;
+}
+.leafFaceCenter .faceHeader{
+    text-align:center;
+}
+.faceHeader{
+    font-size:0.78em;
+    text-transform:uppercase;
+    letter-spacing:0.15em;
+    text-align:center;
+    color:#8a7a5c;
+    border-bottom:1px solid #ddd0b4;
+    padding-bottom:0.4em;
+    margin-bottom:0.5em;
+}
+.leafLine{
+    margin:0 0 0.45em;
+}
+.verseNum{
+    font-size:0.75em;
+    vertical-align:super;
+    color:#8b261d;
+    font-weight:bold;
+}
+/* Spine: raised rounded hinge with highlight down the middle */
+.spine{
+    position:absolute;
+    top:-0.4%;
+    bottom:-0.4%;
+    left:50%;
+    width:3.4%;
+    transform:translateX(-50%);
+    border-radius:0.4vmin;
+    background:linear-gradient(
+        to right,
+        transparent 0%,
+        rgba(0,0,0,0.18) 18%,
+        rgba(0,0,0,0.5) 42%,
+        rgba(255,255,255,0.08) 50%,
+        rgba(0,0,0,0.5) 58%,
+        rgba(0,0,0,0.18) 82%,
+        transparent 100%
+    );
+    box-shadow:0 0 1.2vmin rgba(0,0,0,0.5);
+    z-index:40;
+    pointer-events:none;
+}
+/*
+ * Looping flip sequence per leaf (duration/stagger set via --leaf-dur/--d,
+ * scaled by the animation-speed setting) — repeats until a slide is shown
+ * and this component unmounts. Each cycle:
+ *   0–25%   hold closed on the right stack
+ *   25–42%  flip forward, lifting toward the viewer (translateZ) so the page
+ *           arcs in front of the book instead of travelling onto the cover
+ *   42–58%  hold open, hovering above the stack
+ *   58–75%  flip back down
+ *   75–100% hold closed
+ * .pages is preserve-3d, so stacking is by real Z depth, not z-index:
+ * each leaf rests at translateZ(--zr * 0.07vmin) — leaf 0 highest, flips
+ * first — and rises to 1.8vmin while turning/open so it passes over the rest.
+ */
+@keyframes leafSeq{
+    0%,24.99%{
+        transform:translateZ(calc(var(--zr,1) * 0.07vmin)) rotateY(0deg);
+    }
+    42%,58%{
+        transform:translateZ(1.8vmin) rotateY(-180deg);
+    }
+    75%,100%{
+        transform:translateZ(calc(var(--zr,1) * 0.07vmin)) rotateY(0deg);
+    }
+}

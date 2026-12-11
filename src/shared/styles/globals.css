@@ -2,7 +2,10 @@ html,
 body{
     font-family:
     "Segoe UI",
-    "Notp Sans",
+    "Noto Sans",
+    "Noto Sans Tamil",
+    "Latha",
+    "Nirmala UI",
     Arial,
     sans-serif;
     background:var(--color-background);

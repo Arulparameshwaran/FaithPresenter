@@ -1,0 +1,267 @@
+import { useEffect, useRef, useState } from "react";
+import styles from "./SettingsPanel.module.css";
+import { usePresenterState } from "../../../../shared/presenter";
+import { useBibleBrowser } from "../bibleBrowser";
+import { importBibleFile } from "../../../../services/bible";
+import { DEFAULT_SETTINGS } from "../../../../../electron/state/presenterStore.js";
+
+const FONT_FAMILIES = [
+  { id: "ta-sans", label: "Tamil – Sans", value: '"Noto Sans Tamil","Noto Serif Tamil","Latha","Nirmala UI",sans-serif' },
+  { id: "ta-serif", label: "Tamil – Serif", value: '"Noto Serif Tamil","Noto Sans Tamil","Latha","Nirmala UI",serif' },
+  { id: "ta-slanted", label: "Tamil – Slanted", value: '"Noto Serif Tamil Slanted","Noto Serif Tamil","Latha",serif' },
+  { id: "en-sans", label: "English – Sans", value: '"Noto Sans","Segoe UI",Arial,sans-serif' },
+  { id: "en-serif", label: "English – Serif", value: 'Georgia,"Times New Roman",serif' },
+  { id: "mono", label: "Monospace", value: 'Consolas,"Courier New",monospace' },
+];
+
+const FONT_SIZES = [
+  { id: "small", label: "Small" },
+  { id: "medium", label: "Medium" },
+  { id: "large", label: "Large" },
+  { id: "xlarge", label: "Extra Large" },
+];
+
+const FONT_WEIGHTS = [
+  { id: "400", label: "Normal" },
+  { id: "600", label: "Semi-bold" },
+  { id: "700", label: "Bold" },
+  { id: "800", label: "Extra bold" },
+];
+
+function Section({ title, children }) {
+  return (
+    <div className={styles.section}>
+      <div className={styles.sectionTitle}>{title}</div>
+      {children}
+    </div>
+  );
+}
+
+export default function SettingsPanel({ onClose }) {
+  const state = usePresenterState();
+  const s = state?.settings || DEFAULT_SETTINGS;
+  const fileRef = useRef(null);
+  const pageRef = useRef(null);
+  const importRef = useRef(null);
+  const { reloadCustomVersions } = useBibleBrowser() || {};
+  const [customBibles, setCustomBibles] = useState([]);
+  const [importName, setImportName] = useState("");
+  const [importing, setImporting] = useState(false);
+
+  useEffect(() => {
+    window.bibleApi?.customVersions?.()
+      .then((list) => setCustomBibles(Array.isArray(list) ? list : []))
+      .catch(() => {});
+  }, []);
+
+  const update = (patch) => window.presenter?.setSettings(patch);
+
+  const onImportBible = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const name = importName.trim() || file.name.replace(/\.json$/i, "");
+      await importBibleFile({ name, text });
+      setCustomBibles(await window.bibleApi.customVersions());
+      reloadCustomVersions?.();
+    } catch (err) {
+      alert(`Import failed: ${err.message}`);
+    }
+    setImporting(false);
+    e.target.value = "";
+  };
+
+  const onPickImage = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => update({ bgType: "image", bgImage: reader.result });
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const onPickPageImage = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => update({ pageImage: reader.result });
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  return (
+    <aside className={styles.panel}>
+      <div className={styles.header}>
+        <span>Display Settings</span>
+        <button className={styles.close} onClick={onClose}>✕</button>
+      </div>
+
+      <Section title="Font">
+        <label className={styles.row}>
+          <span>Family</span>
+          <select
+            value={FONT_FAMILIES.find((f) => f.value === s.fontFamily)?.id || "ta-sans"}
+            onChange={(e) => {
+              const f = FONT_FAMILIES.find((x) => x.id === e.target.value);
+              if (f) update({ fontFamily: f.value });
+            }}
+          >
+            {FONT_FAMILIES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+          </select>
+        </label>
+        <label className={styles.row}>
+          <span>Size</span>
+          <select value={s.fontSize} onChange={(e) => update({ fontSize: e.target.value })}>
+            {FONT_SIZES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+          </select>
+        </label>
+        <label className={styles.row}>
+          <span>Weight</span>
+          <select value={String(s.fontWeight)} onChange={(e) => update({ fontWeight: Number(e.target.value) })}>
+            {FONT_WEIGHTS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+          </select>
+        </label>
+      </Section>
+
+      <Section title="Colors">
+        <label className={styles.row}>
+          <span>Text</span>
+          <input type="color" value={s.textColor} onChange={(e) => update({ textColor: e.target.value })} />
+        </label>
+        <label className={styles.row}>
+          <span>Reference</span>
+          <input type="color" value={s.refColor} onChange={(e) => update({ refColor: e.target.value })} />
+        </label>
+      </Section>
+
+      <Section title="Background">
+        <div className={styles.row}>
+          <span>Type</span>
+          <div className={styles.radioGroup}>
+            <label><input type="radio" checked={s.bgType === "color"} onChange={() => update({ bgType: "color" })} /> Color</label>
+            <label><input type="radio" checked={s.bgType === "image"} onChange={() => update({ bgType: "image" })} /> Image</label>
+          </div>
+        </div>
+        {s.bgType === "color" ? (
+          <label className={styles.row}>
+            <span>Color</span>
+            <input type="color" value={s.bgColor} onChange={(e) => update({ bgColor: e.target.value })} />
+          </label>
+        ) : (
+          <div className={styles.row}>
+            <span>Image</span>
+            <div className={styles.imageControls}>
+              {s.bgImage && <img src={s.bgImage} alt="bg" className={styles.thumb} />}
+              <button className={styles.button} onClick={() => fileRef.current?.click()}>
+                {s.bgImage ? "Change" : "Choose…"}
+              </button>
+              {s.bgImage && (
+                <button className={styles.button} onClick={() => update({ bgImage: null, bgType: "color" })}>
+                  Remove
+                </button>
+              )}
+              <input ref={fileRef} type="file" accept="image/*" hidden onChange={onPickImage} />
+            </div>
+          </div>
+        )}
+      </Section>
+
+      <Section title="Animations">
+        <label className={styles.row}>
+          <span>Bible animations</span>
+          <input
+            type="checkbox"
+            checked={s.animations !== false}
+            onChange={(e) => update({ animations: e.target.checked })}
+          />
+        </label>
+        <label className={styles.row}>
+          <span>Speed</span>
+          <select value={s.animationSpeed || "normal"} onChange={(e) => update({ animationSpeed: e.target.value })}>
+            <option value="slow">Slow</option>
+            <option value="normal">Normal</option>
+            <option value="fast">Fast</option>
+          </select>
+        </label>
+        <div className={styles.row}>
+          <span>Page image</span>
+          <div className={styles.imageControls}>
+            {s.pageImage && <img src={s.pageImage} alt="page" className={styles.thumb} />}
+            <button className={styles.button} onClick={() => pageRef.current?.click()}>
+              {s.pageImage ? "Change" : "Choose…"}
+            </button>
+            {s.pageImage && (
+              <button className={styles.button} onClick={() => update({ pageImage: null })}>
+                Remove
+              </button>
+            )}
+            <input ref={pageRef} type="file" accept="image/*" hidden onChange={onPickPageImage} />
+          </div>
+        </div>
+        <label className={styles.row} style={{ alignItems: "flex-start" }}>
+          <span>Page text</span>
+          <textarea
+            className={styles.textArea}
+            style={{ minHeight: "4.5rem" }}
+            rows={3}
+            value={s.pageText || ""}
+            onChange={(e) => update({ pageText: e.target.value })}
+            placeholder="Optional text on every book page"
+          />
+        </label>
+        <div className={styles.hint}>
+          Page image wins over page text; with neither, verses are shown. Speed affects the book flip and slide transitions.
+        </div>
+      </Section>
+
+      <Section title="Bible versions">
+        {customBibles.length === 0 ? (
+          <div className={styles.hint}>No imported versions yet</div>
+        ) : (
+          customBibles.map((b) => (
+            <div key={b.id} className={styles.row}>
+              <span>{b.name}</span>
+            </div>
+          ))
+        )}
+        <label className={styles.row}>
+          <span>Name</span>
+          <input
+            className={styles.textInput}
+            value={importName}
+            onChange={(e) => setImportName(e.target.value)}
+            placeholder="Version name"
+          />
+        </label>
+        <div className={styles.row}>
+          <span>File</span>
+          <div className={styles.imageControls}>
+            <button
+              className={styles.button}
+              onClick={() => importRef.current?.click()}
+              disabled={importing}
+            >
+              {importing ? "Importing…" : "Import .json"}
+            </button>
+            <input
+              ref={importRef}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={onImportBible}
+            />
+          </div>
+        </div>
+        <div className={styles.hint}>
+          Single-file Bible JSON ({`{"Book": [...]}`}, 66 books). Saved on this device and appears in the translation list.
+        </div>
+      </Section>
+
+      <button className={styles.reset} onClick={() => window.presenter?.setSettings(DEFAULT_SETTINGS)}>
+        Reset to defaults
+      </button>
+    </aside>
+  );
+}

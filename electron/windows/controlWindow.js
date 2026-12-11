@@ -3,6 +3,7 @@ import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {loadRenderer} from "../config/renderer.js";
 
+
 const __filename=fileURLToPath(import.meta.url);
 const __dirname=path.dirname(__filename);
 
@@ -14,12 +15,14 @@ export async function createControlWindow(){
         minHeight:700,
         autoHideMenuBar:true,
         title:"FaithPresenter",
+        backgroundColor:"#1e1e1e",
         webPreferences:{
-            preload:path.join(__dirname,"../preload/preload.js"),
+            preload:path.join(__dirname,"../preload/preload.cjs"),
             contextIsolation:true,
             nodeIntegration:false,
         },
     });
     await loadRenderer(window,"control");
+   
     return window;
 }

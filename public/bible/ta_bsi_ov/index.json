@@ -1,0 +1,464 @@
+[
+  {
+    "code": "GEN",
+    "engName": "Genesis",
+    "name": "ஆதியாகமம்",
+    "testament": "OT",
+    "chapters": 50
+  },
+  {
+    "code": "EXO",
+    "engName": "Exodus",
+    "name": "யாத்திராகமம்",
+    "testament": "OT",
+    "chapters": 40
+  },
+  {
+    "code": "LEV",
+    "engName": "Leviticus",
+    "name": "லேவியராகமம்",
+    "testament": "OT",
+    "chapters": 27
+  },
+  {
+    "code": "NUM",
+    "engName": "Numbers",
+    "name": "எண்ணாகமம்",
+    "testament": "OT",
+    "chapters": 36
+  },
+  {
+    "code": "DEU",
+    "engName": "Deuteronomy",
+    "name": "உபாகமம்",
+    "testament": "OT",
+    "chapters": 34
+  },
+  {
+    "code": "JOS",
+    "engName": "Joshua",
+    "name": "யோசுவா",
+    "testament": "OT",
+    "chapters": 24
+  },
+  {
+    "code": "JDG",
+    "engName": "Judges",
+    "name": "நியாயாதிபதிகள்",
+    "testament": "OT",
+    "chapters": 21
+  },
+  {
+    "code": "RUT",
+    "engName": "Ruth",
+    "name": "ரூத்",
+    "testament": "OT",
+    "chapters": 4
+  },
+  {
+    "code": "1SA",
+    "engName": "1 Samuel",
+    "name": "1 சாமுவேல",
+    "testament": "OT",
+    "chapters": 31
+  },
+  {
+    "code": "2SA",
+    "engName": "2 Samuel",
+    "name": "2 சாமுவேல",
+    "testament": "OT",
+    "chapters": 24
+  },
+  {
+    "code": "1KI",
+    "engName": "1 Kings",
+    "name": "1 இராஜாக்கள்",
+    "testament": "OT",
+    "chapters": 22
+  },
+  {
+    "code": "2KI",
+    "engName": "2 Kings",
+    "name": "2 இராஜாக்கள்",
+    "testament": "OT",
+    "chapters": 25
+  },
+  {
+    "code": "1CH",
+    "engName": "1 Chronicles",
+    "name": "1 நாளாகமம்",
+    "testament": "OT",
+    "chapters": 29
+  },
+  {
+    "code": "2CH",
+    "engName": "2 Chronicles",
+    "name": "2 நாளாகமம்",
+    "testament": "OT",
+    "chapters": 36
+  },
+  {
+    "code": "EZR",
+    "engName": "Ezra",
+    "name": "எஸ்றா",
+    "testament": "OT",
+    "chapters": 10
+  },
+  {
+    "code": "NEH",
+    "engName": "Nehemiah",
+    "name": "நெகேமியா",
+    "testament": "OT",
+    "chapters": 13
+  },
+  {
+    "code": "EST",
+    "engName": "Esther",
+    "name": "எஸ்தர்",
+    "testament": "OT",
+    "chapters": 10
+  },
+  {
+    "code": "JOB",
+    "engName": "Job",
+    "name": "யோபு",
+    "testament": "OT",
+    "chapters": 42
+  },
+  {
+    "code": "PSA",
+    "engName": "Psalms",
+    "name": "சங்கீதம்",
+    "testament": "OT",
+    "chapters": 150
+  },
+  {
+    "code": "PRO",
+    "engName": "Proverbs",
+    "name": "நீதிமொழிகள்",
+    "testament": "OT",
+    "chapters": 31
+  },
+  {
+    "code": "ECC",
+    "engName": "Ecclesiastes",
+    "name": "பிரசங்கி",
+    "testament": "OT",
+    "chapters": 12
+  },
+  {
+    "code": "SNG",
+    "engName": "Song of Solomon",
+    "name": "உன்னதப்பாட்டு",
+    "testament": "OT",
+    "chapters": 8
+  },
+  {
+    "code": "ISA",
+    "engName": "Isaiah",
+    "name": "ஏசாயா",
+    "testament": "OT",
+    "chapters": 66
+  },
+  {
+    "code": "JER",
+    "engName": "Jeremiah",
+    "name": "எரேமியா",
+    "testament": "OT",
+    "chapters": 52
+  },
+  {
+    "code": "LAM",
+    "engName": "Lamentations",
+    "name": "புலம்பல்",
+    "testament": "OT",
+    "chapters": 5
+  },
+  {
+    "code": "EZK",
+    "engName": "Ezekiel",
+    "name": "எசேக்கியேல்",
+    "testament": "OT",
+    "chapters": 48
+  },
+  {
+    "code": "DAN",
+    "engName": "Daniel",
+    "name": "தானியேல",
+    "testament": "OT",
+    "chapters": 12
+  },
+  {
+    "code": "HOS",
+    "engName": "Hosea",
+    "name": "ஓசியா",
+    "testament": "OT",
+    "chapters": 14
+  },
+  {
+    "code": "JOL",
+    "engName": "Joel",
+    "name": "யோவேல்",
+    "testament": "OT",
+    "chapters": 3
+  },
+  {
+    "code": "AMO",
+    "engName": "Amos",
+    "name": "ஆமோஸ்",
+    "testament": "OT",
+    "chapters": 9
+  },
+  {
+    "code": "OBA",
+    "engName": "Obadiah",
+    "name": "ஒபதியா",
+    "testament": "OT",
+    "chapters": 1
+  },
+  {
+    "code": "JON",
+    "engName": "Jonah",
+    "name": "யோனா",
+    "testament": "OT",
+    "chapters": 4
+  },
+  {
+    "code": "MIC",
+    "engName": "Micah",
+    "name": "மீகா",
+    "testament": "OT",
+    "chapters": 7
+  },
+  {
+    "code": "NAM",
+    "engName": "Nahum",
+    "name": "நாகூம்",
+    "testament": "OT",
+    "chapters": 3
+  },
+  {
+    "code": "HAB",
+    "engName": "Habakkuk",
+    "name": "ஆபகூக்",
+    "testament": "OT",
+    "chapters": 3
+  },
+  {
+    "code": "ZEP",
+    "engName": "Zephaniah",
+    "name": "செப்பனியா",
+    "testament": "OT",
+    "chapters": 3
+  },
+  {
+    "code": "HAG",
+    "engName": "Haggai",
+    "name": "ஆகாய்",
+    "testament": "OT",
+    "chapters": 2
+  },
+  {
+    "code": "ZEC",
+    "engName": "Zechariah",
+    "name": "சகரியா",
+    "testament": "OT",
+    "chapters": 14
+  },
+  {
+    "code": "MAL",
+    "engName": "Malachi",
+    "name": "மல்கியா",
+    "testament": "OT",
+    "chapters": 4
+  },
+  {
+    "code": "MAT",
+    "engName": "Matthew",
+    "name": "மத்தேயு",
+    "testament": "NT",
+    "chapters": 28
+  },
+  {
+    "code": "MRK",
+    "engName": "Mark",
+    "name": "மாற்கு",
+    "testament": "NT",
+    "chapters": 16
+  },
+  {
+    "code": "LUK",
+    "engName": "Luke",
+    "name": "லூக்கா",
+    "testament": "NT",
+    "chapters": 24
+  },
+  {
+    "code": "JHN",
+    "engName": "John",
+    "name": "யோவான்",
+    "testament": "NT",
+    "chapters": 21
+  },
+  {
+    "code": "ACT",
+    "engName": "Acts",
+    "name": "அப்போஸ்தலர் நடபடிகள்",
+    "testament": "NT",
+    "chapters": 28
+  },
+  {
+    "code": "ROM",
+    "engName": "Romans",
+    "name": "ரோமர்",
+    "testament": "NT",
+    "chapters": 16
+  },
+  {
+    "code": "1CO",
+    "engName": "1 Corinthians",
+    "name": "1 கொரிந்தியர்",
+    "testament": "NT",
+    "chapters": 16
+  },
+  {
+    "code": "2CO",
+    "engName": "2 Corinthians",
+    "name": "2 கொரிந்தியர்",
+    "testament": "NT",
+    "chapters": 13
+  },
+  {
+    "code": "GAL",
+    "engName": "Galatians",
+    "name": "கலாத்தியர்",
+    "testament": "NT",
+    "chapters": 6
+  },
+  {
+    "code": "EPH",
+    "engName": "Ephesians",
+    "name": "எபேசியர்",
+    "testament": "NT",
+    "chapters": 6
+  },
+  {
+    "code": "PHP",
+    "engName": "Philippians",
+    "name": "பிலிப்பியர்",
+    "testament": "NT",
+    "chapters": 4
+  },
+  {
+    "code": "COL",
+    "engName": "Colossians",
+    "name": "கொலோசெயர்",
+    "testament": "NT",
+    "chapters": 4
+  },
+  {
+    "code": "1TH",
+    "engName": "1 Thessalonians",
+    "name": "1 தெசலோனிக்கேயர்",
+    "testament": "NT",
+    "chapters": 5
+  },
+  {
+    "code": "2TH",
+    "engName": "2 Thessalonians",
+    "name": "2 தெசலோனிக்கேயர்",
+    "testament": "NT",
+    "chapters": 3
+  },
+  {
+    "code": "1TI",
+    "engName": "1 Timothy",
+    "name": "1 தீமோத்தேயு",
+    "testament": "NT",
+    "chapters": 6
+  },
+  {
+    "code": "2TI",
+    "engName": "2 Timothy",
+    "name": "2 தீமோத்தேயு",
+    "testament": "NT",
+    "chapters": 4
+  },
+  {
+    "code": "TIT",
+    "engName": "Titus",
+    "name": "தீத்து",
+    "testament": "NT",
+    "chapters": 3
+  },
+  {
+    "code": "PHM",
+    "engName": "Philemon",
+    "name": "பிலேமோன்",
+    "testament": "NT",
+    "chapters": 1
+  },
+  {
+    "code": "HEB",
+    "engName": "Hebrews",
+    "name": "எபிரெயர்",
+    "testament": "NT",
+    "chapters": 13
+  },
+  {
+    "code": "JAS",
+    "engName": "James",
+    "name": "யாக்கோபு",
+    "testament": "NT",
+    "chapters": 5
+  },
+  {
+    "code": "1PE",
+    "engName": "1 Peter",
+    "name": "1 பேதுரு",
+    "testament": "NT",
+    "chapters": 5
+  },
+  {
+    "code": "2PE",
+    "engName": "2 Peter",
+    "name": "2 பேதுரு",
+    "testament": "NT",
+    "chapters": 3
+  },
+  {
+    "code": "1JN",
+    "engName": "1 John",
+    "name": "1 யோவான்",
+    "testament": "NT",
+    "chapters": 5
+  },
+  {
+    "code": "2JN",
+    "engName": "2 John",
+    "name": "2 யோவான்",
+    "testament": "NT",
+    "chapters": 1
+  },
+  {
+    "code": "3JN",
+    "engName": "3 John",
+    "name": "3 யோவான்",
+    "testament": "NT",
+    "chapters": 1
+  },
+  {
+    "code": "JUD",
+    "engName": "Jude",
+    "name": "யூதா",
+    "testament": "NT",
+    "chapters": 1
+  },
+  {
+    "code": "REV",
+    "engName": "Revelation",
+    "name": "வெளிப்படுத்தின விசேஷம்",
+    "testament": "NT",
+    "chapters": 22
+  }
+]

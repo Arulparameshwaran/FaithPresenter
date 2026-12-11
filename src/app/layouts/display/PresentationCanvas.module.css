@@ -1,0 +1,118 @@
+.canvas{
+    position:fixed;
+    inset:0;
+    perspective:1600px;
+    background:#000;
+    color:var(--fp-color,#fff);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    padding:6vw;
+    box-sizing:border-box;
+}
+.canvas[data-empty="true"]{
+    background:#000;
+}
+
+/* Slide transition: outgoing recedes up/back along Z, incoming arrives from depth */
+.slideLayer{
+    position:absolute;
+    inset:0;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    text-align:center;
+    padding:6vw;
+    box-sizing:border-box;
+    transform-style:preserve-3d;
+    backface-visibility:hidden;
+}
+.slideOut{
+    z-index:1;
+    animation:slideRecede var(--fp-trans,.5s) cubic-bezier(.55,.06,.68,.19) forwards;
+}
+.slideIn{
+    z-index:2;
+    animation:slideArrive var(--fp-trans,.5s) cubic-bezier(.22,.61,.36,1);
+}
+@keyframes slideRecede{
+    to{
+        transform:translateZ(-1000px) translateY(-4vh) scale(.92) rotateX(10deg);
+        opacity:0;
+    }
+}
+@keyframes slideArrive{
+    from{
+        transform:translateZ(-1000px) translateY(4vh) scale(.92) rotateX(-10deg);
+        opacity:0;
+    }
+}
+
+/* Idle book fades/scales in when returning to standby */
+.bookIdle{
+    position:absolute;
+    inset:0;
+    animation:bookFadeIn .45s ease-out both;
+}
+@keyframes bookFadeIn{
+    from{
+        opacity:0;
+        transform:scale(1.12);
+    }
+}
+/* Idle book drifts forward and fades out as a slide arrives —
+   the verse fades in underneath while the book is still translucent */
+.bookExit{
+    position:absolute;
+    inset:0;
+    z-index:5;
+    pointer-events:none;
+    animation:bookCover var(--fp-trans,.5s) ease-in-out forwards;
+}
+@keyframes bookCover{
+    0%{
+        transform:translateZ(0) scale(1);
+        opacity:1;
+    }
+    100%{
+        transform:translateZ(450px) scale(1.7);
+        opacity:0;
+    }
+}
+.reference{
+    font-size:var(--fp-refsize,clamp(1.5rem,3vw,3rem));
+    font-weight:var(--fp-weight,600);
+    color:var(--fp-refcolor,#9ecbff);
+    margin-bottom:3vh;
+}
+.verseText{
+    font-size:var(--fp-size,clamp(2rem,4.5vw,4.5rem));
+    font-weight:var(--fp-weight,600);
+    line-height:1.35;
+    max-width:80vw;
+    max-height:60vh;
+    overflow:hidden;
+    font-family:var(--fp-font,"Noto Sans Tamil","Latha","Nirmala UI","Segoe UI",sans-serif);
+}
+.translation{
+    position:absolute;
+    bottom:3vh;
+    right:3vw;
+    font-size:clamp(0.8rem,1.2vw,1.2rem);
+    color:#888;
+}
+.textSlide{
+    display:flex;
+    flex-direction:column;
+    gap:2vh;
+}
+.textLine{
+    font-size:var(--fp-size,clamp(1.8rem,4vw,4rem));
+    font-weight:var(--fp-weight,600);
+    line-height:1.4;
+    font-family:var(--fp-font,"Noto Sans Tamil","Latha","Nirmala UI","Segoe UI",sans-serif);
+}
+

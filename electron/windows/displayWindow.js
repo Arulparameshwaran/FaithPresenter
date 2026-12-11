@@ -1,25 +1,36 @@
-import {BrowserWindow} from "electron";
+import { BrowserWindow, screen } from "electron";
 import path from "node:path";
-import {fileURLToPath} from "node:url";
-import {loadRenderer} from "../config/renderer.js";
+import { fileURLToPath } from "node:url";
+import { loadRenderer } from "../config/renderer.js";
 
 const __filename = fileURLToPath(import.meta.url);
-const __dirname=path.dirname(__filename);
+const __dirname = path.dirname(__filename);
 
-export async function createDisplayWindow(){
-    const window=new BrowserWindow({
-        width:1280,
-        height:720,
-        title:"Presentation Display",
-        autoHideMenuBar:true,
-        show:true,
-        backgroundColor:"#000000",
-        webPreferences:{
-            preload:path.join(__dirname,"../preload/preload.js"),
-            contextIsolation:true,
-            nodeIntegration:false,
-        },
+/**
+ * One fullscreen window per connected display — every screen shows the
+ * same presentation (all windows receive the same state broadcast).
+ */
+export async function createDisplayWindows() {
+  const windows = [];
+  for (const display of screen.getAllDisplays()) {
+    const window = new BrowserWindow({
+      x: display.bounds.x,
+      y: display.bounds.y,
+      width: display.bounds.width,
+      height: display.bounds.height,
+      title: "Presentation Display",
+      autoHideMenuBar: true,
+      show: true,
+      fullscreen: true,
+      backgroundColor: "#000000",
+      webPreferences: {
+        preload: path.join(__dirname, "../preload/preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
     });
-    await loadRenderer(window,"display");
-    return window;
+    await loadRenderer(window, "display");
+    windows.push(window);
+  }
+  return windows;
 }

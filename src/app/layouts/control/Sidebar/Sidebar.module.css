@@ -1,4 +1,35 @@
 .sidebar{
     grid-area:sidebar;
-    border-right:1px solid #2f2f2f;
+    overflow-y:auto;
+    background:var(--color-surface);
+    border-right:1px solid var(--color-border);
+    padding:var(--spacing-sm) 0;
+}
+.group{
+    margin-bottom:var(--spacing-md);
+}
+.groupTitle{
+    padding:var(--spacing-xs) var(--spacing-md);
+    font-size:0.75rem;
+    text-transform:uppercase;
+    letter-spacing:0.05em;
+    color:var(--color-text-secondary);
+}
+.book{
+    display:block;
+    width:100%;
+    text-align:left;
+    background:none;
+    border:none;
+    color:var(--color-text);
+    padding:var(--spacing-xs) var(--spacing-md);
+    cursor:pointer;
+    font-size:0.9rem;
+}
+.book:hover{
+    background:var(--color-background);
+}
+.book.active{
+    background:var(--color-border);
+    color:#fff;
 }
