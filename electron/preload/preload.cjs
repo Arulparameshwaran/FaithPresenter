@@ -14,9 +14,21 @@ contextBridge.exposeInMainWorld("presenter", {
   clearScreen: () => ipcRenderer.send("presenter:clear"),
   setSettings: (patch) => ipcRenderer.send("presenter:setSettings", patch),
   setBrowse: (ctx) => ipcRenderer.send("presenter:setBrowse", ctx),
+  listPresets: () => ipcRenderer.invoke("presenter:listPresets"),
+  savePreset: (name, settings, media) => ipcRenderer.invoke("presenter:savePreset", { name, settings, media }),
+  deletePreset: (name) => ipcRenderer.invoke("presenter:deletePreset", name),
   setMode: (mode) => ipcRenderer.send("presenter:setMode", mode),
   next: () => ipcRenderer.send("presenter:next"),
   prev: () => ipcRenderer.send("presenter:prev"),
+});
+
+contextBridge.exposeInMainWorld("appApi", {
+  quit: () => ipcRenderer.send("app:quit"),
+  reload: () => ipcRenderer.send("app:reload"),
+  minimize: () => ipcRenderer.send("app:minimize"),
+  toggleFullscreen: () => ipcRenderer.send("app:toggleFullscreen"),
+  toggleAlwaysOnTop: () => ipcRenderer.invoke("app:toggleAlwaysOnTop"),
+  getVersion: () => ipcRenderer.invoke("app:getVersion"),
 });
 
 contextBridge.exposeInMainWorld("bibleApi", {
@@ -51,6 +63,7 @@ contextBridge.exposeInMainWorld("mediaApi", {
   take: () => ipcRenderer.send("media:take"),
   clearLive: () => ipcRenderer.send("media:clearLive"),
   setProgramActive: (active) => ipcRenderer.send("media:setProgramActive", active),
+  restoreCompositions: (payload) => ipcRenderer.invoke("media:restoreCompositions", payload),
   setTransition: (patch) => ipcRenderer.send("media:setTransition", patch),
   timeBatch: (updates) => ipcRenderer.send("media:timeBatch", updates),
   pickFile: (kind) => ipcRenderer.invoke("media:pickFile", kind),
@@ -60,4 +73,5 @@ contextBridge.exposeInMainWorld("mediaApi", {
   openLive: () => ipcRenderer.send("media:openLive"),
   closeLive: () => ipcRenderer.send("media:closeLive"),
   fullscreenLive: () => ipcRenderer.send("media:fullscreenLive"),
+  focusMedia: () => ipcRenderer.send("media:focus"),
 });

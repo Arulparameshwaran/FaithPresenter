@@ -8,11 +8,25 @@
      1fr;
     grid-template-rows:
         var(--toolbar-height)
+        var(--menubar-height)
+        var(--subtoolbar-height)
         1fr
         var(--statusbar-height);
     grid-template-areas:
     "toolbar toolbar toolbar"
+    "menu    menu    menu"
+    "sub     sub     sub"
     "sidebar chapters verses"
-    "status status status";       
+    "status  status  status";
     overflow:hidden;
+}
+.lyricsHost{
+    grid-column:1 / -1;
+    /* spans the contextual-bar row AND the content row — the media toolbar
+       inside MediaLayout acts as the lyrics section's bar */
+    grid-row:3 / 5;
+    min-height:0;
+    min-width:0;
+    display:flex;
+    flex-direction:column;
 }

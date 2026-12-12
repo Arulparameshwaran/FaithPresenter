@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMediaState, flatLayer, STAGE_W, STAGE_H } from "../../../shared/media";
 import StageLayer from "./StageLayer";
+import "../transitions.css";
 import styles from "./MediaStage.module.css";
+
+const TRANSITION_CLASS = {
+  fade: "tr-fade-in",
+  "slide-left": "tr-slide-left-in",
+  "slide-right": "tr-slide-right-in",
+  "slide-up": "tr-slide-up-in",
+  "slide-down": "tr-slide-down-in",
+  "wipe-left": "tr-wipe-left-in",
+  "wipe-right": "tr-wipe-right-in",
+  "wipe-up": "tr-wipe-up-in",
+  "wipe-down": "tr-wipe-down-in",
+};
 
 const GEO_TYPES = new Set(["image", "video", "text", "camera"]);
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -243,8 +256,10 @@ export default function MediaStage({
       ? `translate(-50%, -50%) scale(${sx}, ${sy})`
       : `translate(-50%, -50%) scale(${scale})`;
 
-  // Fade transition on Take / Clear (live composition only)
-  const [outgoing, setOutgoing] = useState(null);
+  // Animated transition on Take / Clear (live composition only). The new
+  // layer stack animates in over the outgoing stack, which stays mounted
+  // until the transition completes.
+  const [swap, setSwap] = useState(null); // { layers, cls, dur }
   const prevSeq = useRef(null);
   const prevLayers = useRef(null);
   const fadeTimer = useRef(null);
@@ -264,13 +279,14 @@ export default function MediaStage({
     const old = prevLayers.current;
     prevLayers.current = comp?.layers;
     clearTimeout(fadeTimer.current);
-    const fade = composition === "live" && state?.transition?.type === "fade";
+    const type = composition === "live" ? state?.transition?.type : "cut";
+    const cls = TRANSITION_CLASS[type];
     const dur = state?.transition?.durationMs ?? 600;
-    if (fade && old && old.length > 0) {
-      setOutgoing({ layers: old, dur });
-      fadeTimer.current = setTimeout(() => setOutgoing(null), dur + 80);
+    if (cls && old && old.length > 0) {
+      setSwap({ layers: old, cls, dur });
+      fadeTimer.current = setTimeout(() => setSwap(null), dur + 80);
     } else {
-      setOutgoing(null);
+      setSwap(null);
     }
     return () => clearTimeout(fadeTimer.current);
   }, [comp?.takeSeq, comp?.layers, composition, state?.transition]);
@@ -285,12 +301,13 @@ export default function MediaStage({
           transform,
         }}
       >
-        {outgoing && (
-          <div className={styles.fadeLayer} style={{ animationDuration: `${outgoing.dur}ms` }}>
-            <LayerStack layers={outgoing.layers} />
-          </div>
-        )}
-        <LayerStack layers={comp?.layers} />
+        {swap && <LayerStack layers={swap.layers} />}
+        <div
+          className={`${styles.takeIn} ${swap ? swap.cls : ""}`}
+          style={swap ? { "--tr-dur": `${swap.dur}ms` } : undefined}
+        >
+          <LayerStack layers={comp?.layers} />
+        </div>
         {editable && (
           <EditOverlay
             layers={comp?.layers || []}

@@ -56,6 +56,59 @@ function Row({ label, children }) {
   );
 }
 
+/**
+ * Slider + synced numeric input. `factor` scales the typed value vs the
+ * stored one (factor 100 = the box shows/edits percents of a 0..1 value).
+ */
+function SliderRow({ label, value, min, max, step = 0.01, unit = "", factor = 1, onChange }) {
+  const numMin = min * factor;
+  const numMax = max * factor;
+  const shown = +(value * factor).toFixed(2);
+  const commit = (raw) => {
+    const v = Math.max(numMin, Math.min(numMax, Number(raw)));
+    if (Number.isFinite(v)) onChange(v / factor);
+  };
+  return (
+    <Row label={label}>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        style={{ flex: 1 }}
+      />
+      <input
+        className={styles.numInput}
+        type="number"
+        min={numMin}
+        max={numMax}
+        step={step * factor}
+        value={shown}
+        onChange={(e) => commit(e.target.value)}
+      />
+      {unit ? <span className={styles.mono}>{unit}</span> : null}
+    </Row>
+  );
+}
+
+const LOOK_DEFAULTS = {
+  brightness: 1,
+  contrast: 1,
+  saturate: 1,
+  hue: 0,
+  grayscale: 0,
+  sepia: 0,
+  invert: 0,
+  bgColor: "",
+  cropTop: 0,
+  cropRight: 0,
+  cropBottom: 0,
+  cropLeft: 0,
+};
+const LOOK_TYPES = new Set(["image", "video", "camera"]);
+
 const fmt = (s) => {
   if (!Number.isFinite(s)) return "0:00";
   const m = Math.floor(s / 60);
@@ -102,6 +155,19 @@ function Transport({ shot, onPatch }) {
           onChange={(e) => onPatch({ volume: Number(e.target.value) })}
           style={{ width: 70 }}
         />
+        <input
+          className={styles.numInput}
+          type="number"
+          min={0}
+          max={100}
+          step={1}
+          value={Math.round((shot.volume ?? 1) * 100)}
+          onChange={(e) => {
+            const v = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+            onPatch({ volume: v / 100 });
+          }}
+        />
+        <span className={styles.mono}>%</span>
       </label>
       <label className={styles.chk}>
         <input
@@ -268,14 +334,135 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
           {(type === "image" || type === "video") && (
             <Row label="Fit">
               <select value={shot.fit || "cover"} onChange={(e) => onPatch({ fit: e.target.value })}>
-                <option value="cover">Cover (fill)</option>
-                <option value="contain">Contain (fit)</option>
-                <option value="stretch">Stretch</option>
+                <option value="cover">Fill frame (crops edges)</option>
+                <option value="contain">Fit inside (shows backdrop)</option>
+                <option value="stretch">Stretch to fill (distorts)</option>
               </select>
             </Row>
           )}
           {(type === "video" || type === "audio") && <Transport shot={shot} onPatch={onPatch} />}
         </Section>
+      )}
+
+      {LOOK_TYPES.has(type) && (
+        <>
+          <Section title="Color">
+            <SliderRow
+              label="Brightness"
+              value={shot.brightness ?? 1}
+              min={0}
+              max={2}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ brightness: v })}
+            />
+            <SliderRow
+              label="Contrast"
+              value={shot.contrast ?? 1}
+              min={0}
+              max={2}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ contrast: v })}
+            />
+            <SliderRow
+              label="Saturation"
+              value={shot.saturate ?? 1}
+              min={0}
+              max={3}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ saturate: v })}
+            />
+            <SliderRow
+              label="Hue shift"
+              value={shot.hue ?? 0}
+              min={0}
+              max={360}
+              step={1}
+              unit="°"
+              onChange={(v) => onPatch({ hue: v })}
+            />
+            <SliderRow
+              label="Black & white"
+              value={shot.grayscale ?? 0}
+              min={0}
+              max={1}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ grayscale: v })}
+            />
+            <SliderRow
+              label="Sepia (warm vintage)"
+              value={shot.sepia ?? 0}
+              min={0}
+              max={1}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ sepia: v })}
+            />
+            <SliderRow
+              label="Negative (invert)"
+              value={shot.invert ?? 0}
+              min={0}
+              max={1}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ invert: v })}
+            />
+            <Row label="Backdrop">
+              <input
+                type="checkbox"
+                checked={!!shot.bgColor}
+                onChange={(e) => onPatch({ bgColor: e.target.checked ? "#000000" : "" })}
+              />
+              {shot.bgColor ? (
+                <input
+                  type="color"
+                  value={shot.bgColor}
+                  onChange={(e) => onPatch({ bgColor: e.target.value })}
+                />
+              ) : (
+                <span className={styles.mono}>none</span>
+              )}
+            </Row>
+            <div className={styles.hint}>
+              Backdrop fills letterbox areas (e.g. &quot;Contain&quot; fit) behind the media.
+            </div>
+            <button
+              className={styles.btn}
+              onClick={() => onPatch({ ...LOOK_DEFAULTS })}
+            >
+              Reset color
+            </button>
+          </Section>
+
+          <Section title="Crop">
+            {([["cropTop", "Top"], ["cropBottom", "Bottom"], ["cropRight", "Right"], ["cropLeft", "Left"]]).map(([k, label]) => (
+              <SliderRow
+                key={k}
+                label={label}
+                value={shot[k] ?? 0}
+                min={0}
+                max={49}
+                step={1}
+                unit="%"
+                onChange={(v) => onPatch({ [k]: v })}
+              />
+            ))}
+            <div className={styles.hint}>
+              Crops the displayed frame from each edge — the shot box stays put.
+            </div>
+            <button
+              className={styles.btn}
+              onClick={() =>
+                onPatch({ cropTop: 0, cropRight: 0, cropBottom: 0, cropLeft: 0 })
+              }
+            >
+              Reset crop
+            </button>
+          </Section>
+        </>
       )}
 
       {type === "text" && (
@@ -331,18 +518,15 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
                   onChange={(e) => onPatch({ text: e.target.value })}
                   placeholder="Scrolling text — lines become • separators"
                 />
-                <Row label="Speed">
-                  <input
-                    type="range"
-                    min={40}
-                    max={600}
-                    step={10}
-                    value={shot.scrollSpeed || 160}
-                    onChange={(e) => onPatch({ scrollSpeed: Number(e.target.value) })}
-                    style={{ flex: 1 }}
-                  />
-                  <span className={styles.mono}>{shot.scrollSpeed || 160}px/s</span>
-                </Row>
+                <SliderRow
+                  label="Speed"
+                  value={shot.scrollSpeed || 160}
+                  min={40}
+                  max={600}
+                  step={10}
+                  unit="px/s"
+                  onChange={(v) => onPatch({ scrollSpeed: v })}
+                />
               </>
             ) : shot.mode === "lrc" ? (
               <>
@@ -377,18 +561,16 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
                     ))}
                   </select>
                 </Row>
-                <Row label="Dim lines">
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    value={shot.lrcDimOpacity ?? 0.45}
-                    onChange={(e) => onPatch({ lrcDimOpacity: Number(e.target.value) })}
-                    style={{ flex: 1 }}
-                  />
-                  <span className={styles.mono}>{Math.round((shot.lrcDimOpacity ?? 0.45) * 100)}%</span>
-                </Row>
+                <SliderRow
+                  label="Dim lines"
+                  value={shot.lrcDimOpacity ?? 0.45}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  unit="%"
+                  factor={100}
+                  onChange={(v) => onPatch({ lrcDimOpacity: v })}
+                />
                 <div className={styles.hint}>
                   Highlight follows the chosen layer's playback position. Keep the music layer playing for sync.
                 </div>
@@ -463,18 +645,15 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
                 ))}
               </select>
             </Row>
-            <Row label="Size">
-              <input
-                type="range"
-                min={16}
-                max={200}
-                step={2}
-                value={shot.fontSize || 64}
-                onChange={(e) => onPatch({ fontSize: Number(e.target.value) })}
-                style={{ flex: 1 }}
-              />
-              <span className={styles.mono}>{shot.fontSize || 64}px</span>
-            </Row>
+            <SliderRow
+              label="Size"
+              value={shot.fontSize || 64}
+              min={16}
+              max={200}
+              step={2}
+              unit="px"
+              onChange={(v) => onPatch({ fontSize: v })}
+            />
             <Row label="Color">
               <input type="color" value={shot.color || "#ffffff"} onChange={(e) => onPatch({ color: e.target.value })} />
             </Row>
@@ -508,42 +687,33 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
                 <option value="bottom">Bottom</option>
               </select>
             </Row>
-            <Row label="Opacity">
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={shot.textOpacity ?? 1}
-                onChange={(e) => onPatch({ textOpacity: Number(e.target.value) })}
-                style={{ flex: 1 }}
-              />
-              <span className={styles.mono}>{Math.round((shot.textOpacity ?? 1) * 100)}%</span>
-            </Row>
-            <Row label="Line height">
-              <input
-                type="range"
-                min={0.8}
-                max={2}
-                step={0.05}
-                value={shot.lineHeight || 1.3}
-                onChange={(e) => onPatch({ lineHeight: Number(e.target.value) })}
-                style={{ flex: 1 }}
-              />
-              <span className={styles.mono}>{(shot.lineHeight || 1.3).toFixed(2)}</span>
-            </Row>
-            <Row label="Letter spacing">
-              <input
-                type="range"
-                min={-1}
-                max={12}
-                step={0.5}
-                value={shot.letterSpacing || 0}
-                onChange={(e) => onPatch({ letterSpacing: Number(e.target.value) })}
-                style={{ flex: 1 }}
-              />
-              <span className={styles.mono}>{shot.letterSpacing || 0}px</span>
-            </Row>
+            <SliderRow
+              label="Opacity"
+              value={shot.textOpacity ?? 1}
+              min={0}
+              max={1}
+              step={0.05}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ textOpacity: v })}
+            />
+            <SliderRow
+              label="Line height"
+              value={shot.lineHeight || 1.3}
+              min={0.8}
+              max={2}
+              step={0.05}
+              onChange={(v) => onPatch({ lineHeight: v })}
+            />
+            <SliderRow
+              label="Letter spacing"
+              value={shot.letterSpacing || 0}
+              min={-1}
+              max={12}
+              step={0.5}
+              unit="px"
+              onChange={(v) => onPatch({ letterSpacing: v })}
+            />
             <div className={styles.chkRow}>
               <label className={styles.chk}>
                 <input type="checkbox" checked={!!shot.bold} onChange={(e) => onPatch({ bold: e.target.checked })} /> Bold
@@ -569,18 +739,15 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
             </div>
             {shot.outline && (
               <>
-                <Row label="Outline size">
-                  <input
-                    type="range"
-                    min={0.5}
-                    max={10}
-                    step={0.5}
-                    value={shot.outlineSize || 2}
-                    onChange={(e) => onPatch({ outlineSize: Number(e.target.value) })}
-                    style={{ flex: 1 }}
-                  />
-                  <span className={styles.mono}>{shot.outlineSize || 2}px</span>
-                </Row>
+                <SliderRow
+                  label="Outline size"
+                  value={shot.outlineSize || 2}
+                  min={0.5}
+                  max={10}
+                  step={0.5}
+                  unit="px"
+                  onChange={(v) => onPatch({ outlineSize: v })}
+                />
                 <Row label="Outline color">
                   <input
                     type="color"
@@ -592,30 +759,24 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
             )}
             {shot.shadow && (
               <>
-                <Row label="Shadow blur">
-                  <input
-                    type="range"
-                    min={0}
-                    max={60}
-                    step={1}
-                    value={shot.shadowBlur ?? 18}
-                    onChange={(e) => onPatch({ shadowBlur: Number(e.target.value) })}
-                    style={{ flex: 1 }}
-                  />
-                  <span className={styles.mono}>{shot.shadowBlur ?? 18}px</span>
-                </Row>
-                <Row label="Shadow drop">
-                  <input
-                    type="range"
-                    min={0}
-                    max={40}
-                    step={1}
-                    value={shot.shadowOffset ?? 4}
-                    onChange={(e) => onPatch({ shadowOffset: Number(e.target.value) })}
-                    style={{ flex: 1 }}
-                  />
-                  <span className={styles.mono}>{shot.shadowOffset ?? 4}px</span>
-                </Row>
+                <SliderRow
+                  label="Shadow blur"
+                  value={shot.shadowBlur ?? 18}
+                  min={0}
+                  max={60}
+                  step={1}
+                  unit="px"
+                  onChange={(v) => onPatch({ shadowBlur: v })}
+                />
+                <SliderRow
+                  label="Shadow drop"
+                  value={shot.shadowOffset ?? 4}
+                  min={0}
+                  max={40}
+                  step={1}
+                  unit="px"
+                  onChange={(v) => onPatch({ shadowOffset: v })}
+                />
               </>
             )}
             {shot.boxBg && (
@@ -682,17 +843,16 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
           <Row label="Device">
             <DeviceSelect kind="audio" value={shot.deviceId} onChange={(v) => onPatch({ deviceId: v })} />
           </Row>
-          <Row label="Volume">
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={shot.volume ?? 1}
-              onChange={(e) => onPatch({ volume: Number(e.target.value) })}
-              style={{ flex: 1 }}
-            />
-          </Row>
+          <SliderRow
+            label="Volume"
+            value={shot.volume ?? 1}
+            min={0}
+            max={1}
+            step={0.01}
+            unit="%"
+            factor={100}
+            onChange={(v) => onPatch({ volume: v })}
+          />
           <Row label="Muted">
             <input type="checkbox" checked={!!shot.muted} onChange={(e) => onPatch({ muted: e.target.checked })} />
           </Row>

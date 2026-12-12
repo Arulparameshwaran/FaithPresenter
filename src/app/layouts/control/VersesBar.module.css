@@ -1,0 +1,93 @@
+.bar{
+    grid-area:sub;
+    display:flex;
+    align-items:center;
+    gap:var(--spacing-sm);
+    height:var(--subtoolbar-height);
+    padding:0 var(--spacing-md);
+    background:var(--color-surface);
+    border-bottom:1px solid var(--color-border);
+    flex-shrink:0;
+}
+.barTitle{
+    font-size:0.72rem;
+    font-weight:700;
+    text-transform:uppercase;
+    letter-spacing:0.08em;
+    color:var(--color-text-muted);
+    padding-right:var(--spacing-sm);
+    border-right:1px solid var(--color-border);
+    margin-right:var(--spacing-xs);
+}
+.select{
+    background:var(--color-background);
+    color:var(--color-text);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:5px 10px;
+    font-size:0.82rem;
+    max-width:240px;
+}
+.spacer{
+    flex:1;
+}
+.live{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    font-size:0.75rem;
+    font-weight:600;
+    color:var(--color-text-muted);
+    padding:4px 10px;
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-pill);
+    white-space:nowrap;
+}
+.liveDot{
+    width:7px;
+    height:7px;
+    border-radius:50%;
+    background:var(--color-standby);
+}
+.live[data-live="true"]{
+    color:#fecaca;
+    background:var(--color-live-soft);
+    border-color:rgba(239,68,68,0.45);
+}
+.live[data-live="true"] .liveDot{
+    background:var(--color-live);
+    animation:livePulse 1.6s ease-in-out infinite;
+}
+@keyframes livePulse{
+    0%,100%{opacity:1;}
+    50%{opacity:0.35;}
+}
+.btn{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    background:var(--color-background);
+    color:var(--color-text-secondary);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:5px 11px;
+    cursor:pointer;
+    font-size:0.8rem;
+    font-weight:600;
+    white-space:nowrap;
+}
+.btn:hover{
+    color:var(--color-text);
+    border-color:var(--color-border-strong);
+    background:var(--color-surface-3);
+}
+.btnActive{
+    color:var(--color-accent-text);
+    border-color:var(--color-accent);
+    background:var(--color-accent-soft);
+}
+.btnClear:hover{
+    color:#fecaca;
+    border-color:rgba(239,68,68,0.5);
+    background:var(--color-live-soft);
+}

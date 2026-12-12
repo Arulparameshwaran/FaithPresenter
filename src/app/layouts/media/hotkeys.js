@@ -9,6 +9,9 @@ import { useEffect, useState } from "react";
 const STORAGE_KEY = "fp-media-hotkeys";
 
 export const HOTKEY_ACTIONS = [
+  { id: "programToggle", label: "Program on air — verses ↔ lyrics" },
+  { id: "workspaceToggle", label: "Switch Verses / Lyrics workspace" },
+  { id: "panelCycle", label: "Cycle side panels (verses)" },
   { id: "take", label: "Take — copy Preview to Live" },
   { id: "duplicateShot", label: "Duplicate shot" },
   { id: "deleteShot", label: "Delete shot" },
@@ -18,6 +21,9 @@ export const HOTKEY_ACTIONS = [
 ];
 
 export const DEFAULT_HOTKEYS = {
+  programToggle: "KeyL",
+  workspaceToggle: "KeyT",
+  panelCycle: "KeyY",
   take: "Space",
   duplicateShot: "KeyD",
   deleteShot: "Delete",

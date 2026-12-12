@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMediaState, mediaApi } from "../../../shared/media";
 import MediaStage from "../mediaout/MediaStage";
-import MediaEngine from "./MediaEngine";
-import Visualizer from "./Visualizer";
+import LevelMeter from "./LevelMeter";
 import MediaToolbar from "./MediaToolbar";
 import LayerList from "./LayerList";
 import ShotProps from "./ShotProps";
@@ -26,7 +25,7 @@ function Monitor({ label, onAir, editing, onSelect, children }) {
   );
 }
 
-export default function MediaLayout() {
+export default function MediaLayout({ embedded = false }) {
   const state = useMediaState();
   const [editing, setEditing] = useState("preview"); // which composition the panels edit
   const [selShot, setSelShot] = useState(null); // { layerId, shotId }
@@ -148,7 +147,10 @@ export default function MediaLayout() {
   }, [api, editing, layers, selShot, hotkeys, keysOpen]);
 
   return (
-    <div className={styles.layout}>
+    <div
+      className={styles.layout}
+      style={embedded ? { height: "100%", width: "100%", minHeight: 0 } : undefined}
+    >
       <MediaToolbar
         state={state}
         editing={editing}
@@ -180,7 +182,10 @@ export default function MediaLayout() {
           </div>
         </aside>
 
-        <Visualizer scope="preview" vertical label="PREVIEW" />
+        <div className={styles.vizStrip}>
+          <div className={styles.vizLabel}>PREVIEW</div>
+          <LevelMeter scope="preview" />
+        </div>
 
         <Monitor
           label="PREVIEW"
@@ -224,7 +229,10 @@ export default function MediaLayout() {
           />
         </Monitor>
 
-        <Visualizer scope="live" vertical label="LIVE" />
+        <div className={styles.vizStrip}>
+          <div className={styles.vizLabel}>LIVE</div>
+          <LevelMeter scope="live" />
+        </div>
       </div>
 
       <LayerList
@@ -261,7 +269,6 @@ export default function MediaLayout() {
         onMoveLayer={(id, dir) => api?.moveLayer(editing, id, dir)}
       />
 
-      <MediaEngine />
     </div>
   );
 }

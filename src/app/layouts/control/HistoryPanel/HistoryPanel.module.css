@@ -1,12 +1,12 @@
 .panel{
     position:fixed;
-    top:var(--toolbar-height);
+    top:calc(var(--toolbar-height) + var(--menubar-height) + var(--subtoolbar-height));
     right:0;
     bottom:var(--statusbar-height);
-    width:340px;
+    width:360px;
     background:var(--color-surface);
     border-left:1px solid var(--color-border);
-    box-shadow:-4px 0 16px rgba(0,0,0,0.5);
+    box-shadow:var(--shadow-lg);
     z-index:100;
     display:flex;
     flex-direction:column;
@@ -15,24 +15,34 @@
     display:flex;
     justify-content:space-between;
     align-items:center;
-    font-weight:600;
+    font-weight:700;
+    font-size:0.95rem;
     padding:var(--spacing-md);
     border-bottom:1px solid var(--color-border);
+    background:var(--color-surface-2);
 }
 .close{
-    background:none;
-    border:none;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    width:26px;
+    height:26px;
+    background:var(--color-background);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
     color:var(--color-text-secondary);
-    font-size:1rem;
+    font-size:0.85rem;
     cursor:pointer;
 }
 .close:hover{
     color:var(--color-text);
+    border-color:var(--color-border-strong);
 }
 .empty{
-    padding:var(--spacing-md);
-    color:var(--color-text-secondary);
-    font-size:0.9rem;
+    padding:var(--spacing-lg);
+    color:var(--color-text-muted);
+    font-size:0.88rem;
+    text-align:center;
 }
 .list{
     flex:1;
@@ -45,25 +55,29 @@
 .item{
     display:flex;
     flex-direction:column;
-    gap:2px;
+    gap:3px;
     text-align:left;
     background:var(--color-background);
     border:1px solid var(--color-border);
-    border-radius:var(--radius-sm);
+    border-left:3px solid transparent;
+    border-radius:var(--radius-md);
     padding:var(--spacing-sm) var(--spacing-md);
     cursor:pointer;
     color:var(--color-text);
+    transition:background 120ms ease,border-color 120ms ease;
 }
 .item:hover{
-    border-color:#4ec9b0;
+    background:var(--color-surface-2);
+    border-color:var(--color-border-strong);
 }
 .ref{
     font-weight:700;
     font-size:0.95rem;
+    color:var(--color-accent-text);
 }
 .meta{
     font-size:0.75rem;
-    color:var(--color-text-secondary);
+    color:var(--color-text-muted);
 }
 .text{
     font-size:0.8rem;

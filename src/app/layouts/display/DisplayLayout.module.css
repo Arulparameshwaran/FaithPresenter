@@ -1,0 +1,29 @@
+.main{
+    position:relative;
+    width:100vw;
+    height:100vh;
+    background:#000;
+    overflow:hidden;
+}
+.layer{
+    position:absolute;
+    inset:0;
+}
+.layerOut{
+    animation-name:fpFadeOut;
+    animation-timing-function:ease-out;
+    animation-fill-mode:forwards;
+    pointer-events:none;
+}
+.layerIn{
+    animation-name:fpFadeIn;
+    animation-timing-function:ease-out;
+}
+@keyframes fpFadeOut{
+    from{opacity:1;}
+    to{opacity:0;}
+}
+@keyframes fpFadeIn{
+    from{opacity:0;}
+    to{opacity:1;}
+}

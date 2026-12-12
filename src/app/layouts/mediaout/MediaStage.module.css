@@ -12,15 +12,9 @@
     background:#000;
     overflow:hidden;
 }
-.fadeLayer{
+.takeIn{
     position:absolute;
     inset:0;
-    animation:fadeOut linear forwards;
-    pointer-events:none;
-}
-@keyframes fadeOut{
-    from{opacity:1;}
-    to{opacity:0;}
 }
 .media{
     width:100%;

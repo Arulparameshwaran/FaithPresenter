@@ -40,11 +40,28 @@ const GEOM_DEFAULTS = {
   mic: { x: 0, y: 0, w: 100, h: 100 },
 };
 
+// OBS/Wirecast-style per-shot "look": color grade + crop + backdrop.
+// Rendered as CSS filter / clip-path / background in StageLayer.
+const MEDIA_LOOK = {
+  brightness: 1, // 0..2 multiplier
+  contrast: 1, // 0..2
+  saturate: 1, // 0..3
+  hue: 0, // degrees 0..360
+  grayscale: 0, // 0..1
+  sepia: 0, // 0..1
+  invert: 0, // 0..1
+  bgColor: "", // empty = transparent stage behind the media
+  cropTop: 0, // % of the shot box, 0..49
+  cropRight: 0,
+  cropBottom: 0,
+  cropLeft: 0,
+};
+
 const SHOT_DEFAULTS = {
-  image: { fit: "cover", media: null },
-  video: { fit: "contain", media: null },
+  image: { fit: "cover", media: null, ...MEDIA_LOOK },
+  video: { fit: "contain", media: null, ...MEDIA_LOOK },
   audio: { media: null },
-  camera: { fit: "cover", deviceId: null, facingMode: "user" },
+  camera: { fit: "cover", deviceId: null, facingMode: "user", ...MEDIA_LOOK },
   mic: {},
   text: {
     mode: "plain", // plain | lrc | scroll
@@ -295,25 +312,27 @@ function defaultLayers() {
   return [4, 3, 2, 1].map((n) => createEmptyLayer(`Layer ${n}`));
 }
 
-const DEFAULT_TRANSITION = { type: "cut", durationMs: 600 }; // cut | fade
+const DEFAULT_TRANSITION = { type: "cut", durationMs: 600 }; // cut | fade | slide-* | wipe-*
 
 export class MediaStore {
   constructor(saved) {
     const s = saved || {};
-    // Any composition with no layers gets the default 4-layer deck, so an
-    // empty panel always opens with Layer 1-4 to work in.
-    const seedComp = (layers) =>
-      layers?.length ? layers.map(reviveLayer) : defaultLayers();
+    // Fresh start every launch: both compositions boot as the default
+    // 4-track empty deck (no shots). Layers/shots are still persisted
+    // during the session but never restored on restart.
+    const seedComp = () => defaultLayers();
     this.state = {
       preview: {
-        layers: seedComp(s.preview?.layers),
+        layers: seedComp(),
         takeSeq: 0,
       },
       live: {
-        layers: seedComp(s.live?.layers),
+        layers: seedComp(),
         takeSeq: 0,
       },
-      programActive: !!s.programActive,
+      // Always boot with the bible program on air — never restore whatever
+      // was on screen when the app last closed.
+      programActive: false,
       transition: { ...DEFAULT_TRANSITION, ...(s.transition || {}) },
       windows: { preview: false, live: false },
       mediaBase: "",
@@ -649,6 +668,25 @@ export class MediaStore {
     this.state = {
       ...this.state,
       transition: { ...this.state.transition, ...patch },
+    };
+    this.emit();
+  }
+
+  /**
+   * Replace both compositions with a saved snapshot (display presets).
+   * Layers are re-normalized; empty/missing comps fall back to the default
+   * 4-track deck. Playback clocks are reset by normalizeShot.
+   */
+  restoreCompositions({ preview, live, programActive } = {}) {
+    const revive = (layers) =>
+      Array.isArray(layers) && layers.length
+        ? renumberStack(layers.map(reviveLayer))
+        : defaultLayers();
+    this.state = {
+      ...this.state,
+      preview: { ...this.state.preview, layers: revive(preview) },
+      live: { ...this.state.live, layers: revive(live) },
+      ...(typeof programActive === "boolean" ? { programActive } : {}),
     };
     this.emit();
   }

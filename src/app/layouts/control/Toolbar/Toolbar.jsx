@@ -1,63 +1,77 @@
-import { useState } from "react";
 import styles from "./Toolbar.module.css";
-import { useBibleBrowser } from "../bibleBrowser";
 import { usePresenterState } from "../../../../shared/presenter";
-import SettingsPanel from "../SettingsPanel/SettingsPanel.jsx";
-import HistoryPanel from "../HistoryPanel/HistoryPanel.jsx";
-import TextPanel from "../TextPanel/TextPanel.jsx";
+import { useMediaState } from "../../../../shared/media";
 
-export default function Toolbar() {
-  const { translations, translationId, setTranslationId } = useBibleBrowser();
+function Icon({ d, size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+const ICON_SETTINGS = "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z";
+
+/**
+ * App-level top navigation — the bar every section shares.
+ * Workspace tabs switch the editor below; section-specific buttons live in
+ * each workspace's own contextual bar (VersesBar / MediaToolbar).
+ * `panel`/`onPanel` are owned by ControlLayout so the T hotkey can cycle
+ * panels and both bars stay in sync.
+ */
+export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPanel }) {
   const state = usePresenterState();
-  // Only one side panel at a time — they all occupy the same fixed slot
-  const [panel, setPanel] = useState("history");
+  const media = useMediaState();
 
-  const toggle = (name) => setPanel((p) => (p === name ? null : name));
+  // What is on the screens right now: media program, bible slide, or standby.
+  const mediaOn = !!(
+    media?.programActive &&
+    (media.live?.layers || []).some((l) => l.visible !== false)
+  );
+  const onAir = mediaOn ? "Lyrics" : state?.live ? "Verses" : null;
 
   return (
-    <>
-      <header className={styles.toolbar}>
-        <span className={styles.title}>FaithPresenter</span>
-        <select
-          className={styles.select}
-          value={translationId}
-          onChange={(e) => setTranslationId(e.target.value)}
+    <header className={styles.toolbar}>
+      <div className={styles.brand} title="FaithPresenter">
+        <span className={styles.brandMark} />
+        <span className={styles.brandName}>FaithPresenter</span>
+      </div>
+
+      <nav className={styles.workspaceTabs} title="Editor workspace (T switches, L switches program, Y cycles panels)">
+        <button
+          className={`${styles.wsTab} ${workspace === "verses" ? styles.wsTabActive : ""}`}
+          onClick={() => onWorkspace?.("verses")}
         >
-          {translations.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-        <div className={styles.spacer} />
-        <span className={styles.live} data-live={!!state?.live}>
-          {state?.live ? "● LIVE" : "○ Standby"}
-        </span>
-        <button className={styles.button} onClick={() => window.presenter?.clearScreen()}>
-          Clear
+          Verses
         </button>
         <button
-          className={`${styles.button} ${panel === "history" ? styles.active : ""}`}
-          onClick={() => toggle("history")}
+          className={`${styles.wsTab} ${workspace === "lyrics" ? styles.wsTabActive : ""}`}
+          onClick={() => onWorkspace?.("lyrics")}
         >
-          History
+          Lyrics / Media
         </button>
-        <button
-          className={`${styles.button} ${panel === "text" ? styles.active : ""}`}
-          onClick={() => toggle("text")}
-        >
-          Text
-        </button>
-        <button
-          className={`${styles.button} ${panel === "settings" ? styles.active : ""}`}
-          onClick={() => toggle("settings")}
-        >
-          Edit
-        </button>
-      </header>
-      {panel === "settings" && <SettingsPanel onClose={() => setPanel(null)} />}
-      {panel === "text" && <TextPanel onClose={() => setPanel(null)} />}
-      {panel === "history" && <HistoryPanel onClose={() => setPanel(null)} />}
-    </>
+      </nav>
+
+      <div className={styles.spacer} />
+
+      <div
+        className={styles.onAir}
+        data-onair={!!onAir}
+        title={onAir ? `Screens are showing ${onAir}` : "Nothing on the screens"}
+      >
+        <span className={styles.onAirDot} />
+        {onAir ? `ON AIR · ${onAir.toUpperCase()}` : "STANDBY"}
+      </div>
+
+      <button
+        className={`${styles.navBtn} ${panel === "settings" ? styles.navBtnActive : ""}`}
+        onClick={() => onPanel?.("settings")}
+        title="Display settings"
+      >
+        <Icon d={ICON_SETTINGS} />
+        <span>Settings</span>
+      </button>
+    </header>
   );
 }

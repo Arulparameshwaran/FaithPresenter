@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   pageText: "", // custom text shown on every idle-book page (image wins if both set)
   animationSpeed: "normal", // slow | normal | fast — idle book flip + slide transitions
   animations: true, // idle book-flip + transition animations
+  idleScreen: "background", // background | book — what shows before the first slide / after Clear
 };
 
 export class PresenterStore {

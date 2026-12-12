@@ -26,6 +26,7 @@ let mediaStore;
 let mediaServer;
 let settingsPath;
 let mediaSettingsPath;
+let presetsPath;
 const saveTimers = { settings: { current: null }, media: { current: null } };
 
 // Live-reload watchers for text shots linked to a file (shot.textFile).
@@ -120,7 +121,9 @@ function broadcast(state) {
 }
 
 function broadcastMedia(state) {
-  for (const win of [mediaWindow, previewWindow, liveWindow, ...displayWindows]) {
+  // controlWindow is included so the bible control UI can show/switch the
+  // program source (Verses | Lyrics) and read preview/live state.
+  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, ...displayWindows]) {
     if (win && !win.isDestroyed()) {
       win.webContents.send("media:state", state);
     }
@@ -152,6 +155,31 @@ function registerIpc() {
   ipcMain.on("presenter:setMode", (_e, mode) => store.setMode(mode));
   ipcMain.on("presenter:setSettings", (_e, patch) => store.setSettings(patch));
   ipcMain.on("presenter:setBrowse", (_e, ctx) => store.setBrowse(ctx));
+
+  // Display-settings presets (named snapshots of store.state.settings)
+  ipcMain.handle("presenter:listPresets", () => readJson(presetsPath) || []);
+  ipcMain.handle("presenter:savePreset", (_e, { name, settings, media }) => {
+    const list = readJson(presetsPath) || [];
+    const entry = { name: String(name || "Preset"), settings, media, savedAt: Date.now() };
+    const i = list.findIndex((p) => p.name === entry.name);
+    if (i >= 0) list[i] = entry;
+    else list.push(entry);
+    try {
+      writeFileSync(presetsPath, JSON.stringify(list));
+    } catch (err) {
+      console.error("Failed to save preset:", err);
+    }
+    return list;
+  });
+  ipcMain.handle("presenter:deletePreset", (_e, name) => {
+    const list = (readJson(presetsPath) || []).filter((p) => p.name !== name);
+    try {
+      writeFileSync(presetsPath, JSON.stringify(list));
+    } catch (err) {
+      console.error("Failed to delete preset:", err);
+    }
+    return list;
+  });
   ipcMain.on("presenter:next", () => store.emit()); // placeholder for lyrics queue
   ipcMain.on("presenter:prev", () => store.emit());
 
@@ -193,9 +221,33 @@ function registerIpc() {
   ipcMain.on("media:take", () => mediaStore.take());
   ipcMain.on("media:clearLive", () => mediaStore.clearLive());
   ipcMain.on("media:setProgramActive", (_e, active) => mediaStore.setProgramActive(active));
+  ipcMain.handle("media:restoreCompositions", (_e, payload) =>
+    mediaStore.restoreCompositions(payload));
   ipcMain.on("media:setTransition", (_e, patch) => mediaStore.setTransition(patch));
   // High-frequency clock reports from the control window's media engine
   ipcMain.on("media:timeBatch", (_e, updates) => mediaStore.applyTimeUpdates(updates));
+
+  // App-level window controls for the menu bar
+  ipcMain.on("app:quit", () => app.quit());
+  ipcMain.on("app:reload", (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    w?.webContents.reload();
+  });
+  ipcMain.on("app:minimize", (e) => {
+    BrowserWindow.fromWebContents(e.sender)?.minimize();
+  });
+  ipcMain.on("app:toggleFullscreen", (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (w) w.setFullScreen(!w.isFullScreen());
+  });
+  ipcMain.handle("app:toggleAlwaysOnTop", (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (!w) return false;
+    const next = !w.isAlwaysOnTop();
+    w.setAlwaysOnTop(next);
+    return next;
+  });
+  ipcMain.handle("app:getVersion", () => app.getVersion());
 
   ipcMain.handle("media:pickFile", (e, kind) =>
     pickMediaFile(kind, BrowserWindow.fromWebContents(e.sender)));
@@ -238,6 +290,10 @@ function registerIpc() {
     if (liveWindow && !liveWindow.isDestroyed()) liveWindow.close();
     else mediaStore.setWindowFlag("live", false);
   });
+  ipcMain.on("media:focus", () => {
+    if (mediaWindow && !mediaWindow.isDestroyed()) mediaWindow.focus();
+    else createMediaControlWindow().then((win) => { mediaWindow = win; });
+  });
   ipcMain.on("media:fullscreenLive", () => {
     if (liveWindow && !liveWindow.isDestroyed()) {
       liveWindow.setFullScreen(!liveWindow.isFullScreen());
@@ -257,13 +313,15 @@ app.whenReady().then(async () => {
 
   settingsPath = path.join(app.getPath("userData"), "display-settings.json");
   mediaSettingsPath = path.join(app.getPath("userData"), "media-settings.json");
+  presetsPath = path.join(app.getPath("userData"), "display-presets.json");
   store = new PresenterStore(readJson(settingsPath));
   mediaStore = new MediaStore(readJson(mediaSettingsPath));
   mediaStore.setMediaBase(mediaServer.base);
   registerIpc();
   controlWindow = await createControlWindow();
   displayWindows = await createDisplayWindows();
-  mediaWindow = await createMediaControlWindow();
+  // The lyrics/media editor now lives inside the control window; the
+  // standalone media window is created lazily via media:focus if needed.
 
   app.on("activate", async () => {
     if (controlWindow === null) {
@@ -271,9 +329,6 @@ app.whenReady().then(async () => {
     }
     if (displayWindows.length === 0) {
       displayWindows = await createDisplayWindows();
-    }
-    if (mediaWindow === null || mediaWindow.isDestroyed()) {
-      mediaWindow = await createMediaControlWindow();
     }
   });
 });

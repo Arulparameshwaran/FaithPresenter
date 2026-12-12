@@ -1,0 +1,70 @@
+/* Shared program-transition animations.
+   Applied to the INCOMING layer; it animates over the static outgoing layer.
+   Duration comes from --tr-dur (set inline from transition.durationMs). */
+
+.tr-fade-in{
+    animation:trFadeIn var(--tr-dur,600ms) ease-out both;
+}
+.tr-slide-left-in{
+    animation:trSlideLeftIn var(--tr-dur,600ms) cubic-bezier(.25,.8,.3,1) both;
+}
+.tr-slide-right-in{
+    animation:trSlideRightIn var(--tr-dur,600ms) cubic-bezier(.25,.8,.3,1) both;
+}
+.tr-slide-up-in{
+    animation:trSlideUpIn var(--tr-dur,600ms) cubic-bezier(.25,.8,.3,1) both;
+}
+.tr-slide-down-in{
+    animation:trSlideDownIn var(--tr-dur,600ms) cubic-bezier(.25,.8,.3,1) both;
+}
+.tr-wipe-left-in{
+    animation:trWipeLeftIn var(--tr-dur,600ms) ease-out both;
+}
+.tr-wipe-right-in{
+    animation:trWipeRightIn var(--tr-dur,600ms) ease-out both;
+}
+.tr-wipe-up-in{
+    animation:trWipeUpIn var(--tr-dur,600ms) ease-out both;
+}
+.tr-wipe-down-in{
+    animation:trWipeDownIn var(--tr-dur,600ms) ease-out both;
+}
+
+@keyframes trFadeIn{
+    from{opacity:0;}
+    to{opacity:1;}
+}
+/* New content enters FROM the named side */
+@keyframes trSlideLeftIn{
+    from{transform:translateX(-100%);}
+    to{transform:translateX(0);}
+}
+@keyframes trSlideRightIn{
+    from{transform:translateX(100%);}
+    to{transform:translateX(0);}
+}
+@keyframes trSlideUpIn{
+    from{transform:translateY(-100%);}
+    to{transform:translateY(0);}
+}
+@keyframes trSlideDownIn{
+    from{transform:translateY(100%);}
+    to{transform:translateY(0);}
+}
+/* Wipe: the reveal edge travels in the named direction */
+@keyframes trWipeLeftIn{
+    from{clip-path:inset(0 0 0 100%);}
+    to{clip-path:inset(0 0 0 0);}
+}
+@keyframes trWipeRightIn{
+    from{clip-path:inset(0 100% 0 0);}
+    to{clip-path:inset(0 0 0 0);}
+}
+@keyframes trWipeUpIn{
+    from{clip-path:inset(100% 0 0 0);}
+    to{clip-path:inset(0 0 0 0);}
+}
+@keyframes trWipeDownIn{
+    from{clip-path:inset(0 0 100% 0);}
+    to{clip-path:inset(0 0 0 0);}
+}

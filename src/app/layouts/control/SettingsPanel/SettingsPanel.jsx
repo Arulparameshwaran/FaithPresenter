@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./SettingsPanel.module.css";
 import { usePresenterState } from "../../../../shared/presenter";
+import { useMediaState, mediaApi } from "../../../../shared/media";
 import { useBibleBrowser } from "../bibleBrowser";
 import { importBibleFile } from "../../../../services/bible";
 import { DEFAULT_SETTINGS } from "../../../../../electron/state/presenterStore.js";
+import { serializeLayers } from "../../../../../electron/state/mediaStore.js";
 
 const FONT_FAMILIES = [
   { id: "ta-sans", label: "Tamil – Sans", value: '"Noto Sans Tamil","Noto Serif Tamil","Latha","Nirmala UI",sans-serif' },
@@ -40,6 +42,7 @@ function Section({ title, children }) {
 export default function SettingsPanel({ onClose }) {
   const state = usePresenterState();
   const s = state?.settings || DEFAULT_SETTINGS;
+  const media = useMediaState();
   const fileRef = useRef(null);
   const pageRef = useRef(null);
   const importRef = useRef(null);
@@ -47,10 +50,30 @@ export default function SettingsPanel({ onClose }) {
   const [customBibles, setCustomBibles] = useState([]);
   const [importName, setImportName] = useState("");
   const [importing, setImporting] = useState(false);
+  const [presets, setPresets] = useState([]);
+  const [presetName, setPresetName] = useState("");
+  const [appliedPreset, setAppliedPreset] = useState(null);
+  const appliedTimer = useRef(null);
+
+  const applyPreset = (p) => {
+    update(p.settings);
+    // Presets saved before media support have no `media` payload — skip.
+    if (p.media && mediaApi()) {
+      mediaApi().restoreCompositions(p.media).catch(() => {});
+    }
+    setAppliedPreset(p.name);
+    clearTimeout(appliedTimer.current);
+    appliedTimer.current = setTimeout(() => setAppliedPreset(null), 1600);
+  };
+
+  useEffect(() => () => clearTimeout(appliedTimer.current), []);
 
   useEffect(() => {
     window.bibleApi?.customVersions?.()
       .then((list) => setCustomBibles(Array.isArray(list) ? list : []))
+      .catch(() => {});
+    window.presenter?.listPresets?.()
+      .then((list) => setPresets(Array.isArray(list) ? list : []))
       .catch(() => {});
   }, []);
 
@@ -168,6 +191,19 @@ export default function SettingsPanel({ onClose }) {
         )}
       </Section>
 
+      <Section title="Idle screen">
+        <label className={styles.row}>
+          <span>When nothing is shown</span>
+          <select value={s.idleScreen || "background"} onChange={(e) => update({ idleScreen: e.target.value })}>
+            <option value="background">Background only (black / your bg)</option>
+            <option value="book">Animated book page</option>
+          </select>
+        </label>
+        <div className={styles.hint}>
+          Applies on app start and after Clear — before the first slide or verse.
+        </div>
+      </Section>
+
       <Section title="Animations">
         <label className={styles.row}>
           <span>Bible animations</span>
@@ -256,6 +292,71 @@ export default function SettingsPanel({ onClose }) {
         </div>
         <div className={styles.hint}>
           Single-file Bible JSON ({`{"Book": [...]}`}, 66 books). Saved on this device and appears in the translation list.
+        </div>
+      </Section>
+
+      <Section title="Presets">
+        <div className={styles.row}>
+          <span>Name</span>
+          <div className={styles.imageControls} style={{ flex: 1 }}>
+            <input
+              className={styles.textInput}
+              style={{ flex: 1 }}
+              value={presetName}
+              onChange={(e) => setPresetName(e.target.value)}
+              placeholder="e.g. Sunday morning"
+            />
+            <button
+              className={styles.button}
+              disabled={!presetName.trim()}
+              onClick={async () => {
+                // Snapshot display settings AND both media compositions
+                // (preview + live layers with their shots) so a preset
+                // restores the whole workspace, not just fonts/colors.
+                const mediaPayload = media
+                  ? {
+                      preview: serializeLayers(media.preview?.layers || []),
+                      live: serializeLayers(media.live?.layers || []),
+                      programActive: !!media.programActive,
+                    }
+                  : undefined;
+                const list = await window.presenter?.savePreset?.(presetName.trim(), s, mediaPayload);
+                if (list) setPresets(list);
+                setPresetName("");
+              }}
+            >
+              Save current
+            </button>
+          </div>
+        </div>
+        {presets.length === 0 ? (
+          <div className={styles.hint}>No saved presets</div>
+        ) : (
+          presets.map((p) => (
+            <div key={p.name} className={styles.row}>
+              <span>{p.name}</span>
+              <div className={styles.imageControls}>
+                <button
+                  className={`${styles.button} ${appliedPreset === p.name ? styles.buttonApplied : ""}`}
+                  onClick={() => applyPreset(p)}
+                >
+                  {appliedPreset === p.name ? "Applied ✓" : "Apply"}
+                </button>
+                <button
+                  className={styles.button}
+                  onClick={async () => {
+                    const list = await window.presenter?.deletePreset?.(p.name);
+                    if (list) setPresets(list);
+                  }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+        <div className={styles.hint}>
+          Presets snapshot all display settings (font, colors, background, animations) on this device.
         </div>
       </Section>
 

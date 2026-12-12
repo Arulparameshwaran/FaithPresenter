@@ -31,6 +31,9 @@ export default function PresentationCanvas() {
 
   const speedFactor = SPEED_FACTORS[s?.animationSpeed] ?? 1;
   const transitionMs = Math.round(TRANSITION_S * 1000 * speedFactor);
+  // "background" idle = plain bg color/image (black by default) until the
+  // first slide; "book" = animated idle book page.
+  const idleBook = s?.idleScreen === "book" && s?.animations !== false;
 
   const canvasStyle = s
     ? {
@@ -60,7 +63,7 @@ export default function PresentationCanvas() {
     clearTimeout(timerRef.current);
     clearTimeout(bookTimerRef.current);
     const animating = s?.animations !== false;
-    const fromIdle = animating && !old && !!slide;
+    const fromIdle = animating && idleBook && !old && !!slide;
     setOutgoing(old && animating ? old : null);
     setBookExit(fromIdle);
     if (old && animating) {
@@ -73,7 +76,7 @@ export default function PresentationCanvas() {
       clearTimeout(timerRef.current);
       clearTimeout(bookTimerRef.current);
     };
-  }, [slideKey, slide, s?.animations, transitionMs]);
+  }, [slideKey, slide, s?.animations, idleBook, transitionMs]);
 
   useEffect(
     () => () => {
@@ -160,7 +163,7 @@ export default function PresentationCanvas() {
 
   return (
     <div className={styles.canvas} style={canvasStyle}>
-      {!slide && s?.animations !== false && (
+      {!slide && idleBook && (
         <div className={styles.bookIdle}>
           <BibleIdleBook browse={state?.browse} />
         </div>

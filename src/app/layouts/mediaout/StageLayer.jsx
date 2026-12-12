@@ -6,6 +6,48 @@ import styles from "./MediaStage.module.css";
 
 const GEOMETRY_TYPES = new Set(["image", "video", "text", "camera"]);
 
+/**
+ * Per-shot color grade (OBS "Color Correction"-style) → CSS filter string.
+ * Only non-default values are emitted so untouched shots render identically.
+ */
+function lookFilter(layer) {
+  const f = [];
+  const b = layer.brightness ?? 1;
+  const c = layer.contrast ?? 1;
+  const s = layer.saturate ?? 1;
+  const h = layer.hue ?? 0;
+  const g = layer.grayscale ?? 0;
+  const sep = layer.sepia ?? 0;
+  const inv = layer.invert ?? 0;
+  if (b !== 1) f.push(`brightness(${b})`);
+  if (c !== 1) f.push(`contrast(${c})`);
+  if (s !== 1) f.push(`saturate(${s})`);
+  if (h) f.push(`hue-rotate(${h}deg)`);
+  if (g > 0) f.push(`grayscale(${g})`);
+  if (sep > 0) f.push(`sepia(${sep})`);
+  if (inv > 0) f.push(`invert(${inv})`);
+  return f.length ? f.join(" ") : undefined;
+}
+
+/** Per-shot crop (Wirecast-style L/R/T/B %) → clip-path inset of the shot box. */
+function lookClip(layer) {
+  const t = layer.cropTop ?? 0;
+  const r = layer.cropRight ?? 0;
+  const b = layer.cropBottom ?? 0;
+  const l = layer.cropLeft ?? 0;
+  if (!(t || r || b || l)) return undefined;
+  return `inset(${t}% ${r}% ${b}% ${l}%)`;
+}
+
+/** Shared style for graded media visuals (image/video/camera). */
+function lookStyle(layer) {
+  return {
+    filter: lookFilter(layer),
+    clipPath: lookClip(layer),
+    background: layer.bgColor || undefined,
+  };
+}
+
 function layerBox(layer) {
   // A shot may carry its own `geom` override; otherwise the layer track's
   // x/y/w/h applies (flatLayer merges shot fields over layer meta).
@@ -26,10 +68,11 @@ function MediaVisual({ layer }) {
   useMediaSync(ref, layer.playback);
   const src = mediaUrl(layer.media?.path);
   const fit = layer.fit === "contain" ? "contain" : layer.fit === "stretch" ? "fill" : "cover";
+  const look = lookStyle(layer);
 
   if (layer.type === "image") {
     return src ? (
-      <img className={styles.media} src={src} alt="" draggable={false} style={{ objectFit: fit }} />
+      <img className={styles.media} src={src} alt="" draggable={false} style={{ objectFit: fit, ...look }} />
     ) : (
       <div className={styles.placeholder}>{layer.name || "Image"}</div>
     );
@@ -41,7 +84,7 @@ function MediaVisual({ layer }) {
       ref={ref}
       className={styles.media}
       src={src}
-      style={{ objectFit: fit }}
+      style={{ objectFit: fit, ...look }}
       muted
       playsInline
       preload="auto"
@@ -253,7 +296,17 @@ function CameraLayer({ layer }) {
   }, [layer.deviceId, layer.facingMode]);
 
   return (
-    <video ref={ref} className={styles.media} style={{ objectFit: layer.fit === "contain" ? "contain" : "cover" }} autoPlay playsInline muted />
+    <video
+      ref={ref}
+      className={styles.media}
+      style={{
+        objectFit: layer.fit === "contain" ? "contain" : "cover",
+        ...lookStyle(layer),
+      }}
+      autoPlay
+      playsInline
+      muted
+    />
   );
 }
 

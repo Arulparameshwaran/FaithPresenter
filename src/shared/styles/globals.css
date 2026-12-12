@@ -2,6 +2,7 @@ html,
 body{
     font-family:
     "Segoe UI",
+    "Inter",
     "Noto Sans",
     "Noto Sans Tamil",
     "Latha",
@@ -15,4 +16,34 @@ body{
 }
 body{
     -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+}
+
+/* Consistent control styling app-wide */
+button{
+    cursor:pointer;
+    transition:background 120ms ease,color 120ms ease,border-color 120ms ease,box-shadow 120ms ease;
+}
+button:disabled{
+    opacity:0.45;
+    cursor:default;
+}
+input,select,textarea{
+    color-scheme:dark;
+}
+input[type="range"]{
+    accent-color:var(--color-accent);
+}
+input[type="checkbox"],
+input[type="radio"]{
+    accent-color:var(--color-accent);
+}
+:focus-visible{
+    outline:none;
+    box-shadow:var(--focus-ring);
+    border-radius:var(--radius-sm);
+}
+select option{
+    background:var(--color-surface-2);
+    color:var(--color-text);
 }

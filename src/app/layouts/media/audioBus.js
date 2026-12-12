@@ -34,7 +34,39 @@ export function ensureAudio() {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.82;
-      master.connect(analyser);
+      // LIVE scope gets a program FX chain (3-band EQ + reverb send) between
+      // the master and the analyser, so meters show the processed signal.
+      // All nodes are transparent at their defaults; preview stays dry.
+      let eq = null;
+      let wet = null;
+      if (s === "live") {
+        const low = ctx.createBiquadFilter();
+        low.type = "lowshelf";
+        low.frequency.value = 200;
+        const mid = ctx.createBiquadFilter();
+        mid.type = "peaking";
+        mid.frequency.value = 1000;
+        mid.Q.value = 1;
+        const high = ctx.createBiquadFilter();
+        high.type = "highshelf";
+        high.frequency.value = 6000;
+        master.connect(low);
+        low.connect(mid);
+        mid.connect(high);
+        high.connect(analyser);
+
+        const conv = ctx.createConvolver();
+        conv.buffer = impulseResponse(ctx, 1.8, 2.5);
+        wet = ctx.createGain();
+        wet.gain.value = 0;
+        high.connect(conv);
+        conv.connect(wet);
+        wet.connect(analyser);
+
+        eq = { low, mid, high };
+      } else {
+        master.connect(analyser);
+      }
       if (s === "live") {
         analyser.connect(ctx.destination);
       } else {
@@ -43,7 +75,7 @@ export function ensureAudio() {
         analyser.connect(mute);
         mute.connect(ctx.destination);
       }
-      buses.set(s, { master, analyser });
+      buses.set(s, { master, analyser, eq, wet });
     }
   }
   if (ctx.state === "suspended") ctx.resume().catch(() => {});
@@ -60,6 +92,19 @@ export function getContext() {
 
 export function audioState() {
   return ctx ? ctx.state : "none";
+}
+
+/** Generated stereo impulse response for the reverb convolver. */
+function impulseResponse(c, seconds, decay) {
+  const len = Math.floor(c.sampleRate * seconds);
+  const buf = c.createBuffer(2, len, c.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) {
+      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+    }
+  }
+  return buf;
 }
 
 const chanKey = (id, scope) => `${scope}:${id}`;
@@ -84,6 +129,23 @@ export function setChannelGain(id, value, scope = "live") {
   if (!c || !g) return;
   const v = Math.max(0, Math.min(1, value));
   g.gain.setTargetAtTime(v, c.currentTime, 0.05);
+}
+
+/** 3-band program EQ on the LIVE bus. gains in dB (-12..+12). */
+export function setEQ({ bass = 0, mid = 0, treble = 0 } = {}) {
+  const bus = busFor("live");
+  if (!bus?.eq) return;
+  const clamp = (v) => Math.max(-12, Math.min(12, v));
+  bus.eq.low.gain.setTargetAtTime(clamp(bass), bus.eq.low.context.currentTime, 0.03);
+  bus.eq.mid.gain.setTargetAtTime(clamp(mid), bus.eq.mid.context.currentTime, 0.03);
+  bus.eq.high.gain.setTargetAtTime(clamp(treble), bus.eq.high.context.currentTime, 0.03);
+}
+
+/** Reverb send amount on the LIVE bus (0..1 wet). */
+export function setReverb(amount = 0) {
+  const bus = busFor("live");
+  if (!bus?.wet) return;
+  bus.wet.gain.setTargetAtTime(Math.max(0, Math.min(1, amount)) * 0.6, bus.wet.context.currentTime, 0.05);
 }
 
 /** Route a media element through a bus scope. Returns the source node or null. */
