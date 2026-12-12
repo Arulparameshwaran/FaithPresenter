@@ -1,0 +1,718 @@
+/**
+ * Media/stage store — second source of truth alongside PresenterStore.
+ *
+ * Two compositions:
+ *   preview — the draft the operator edits
+ *   live    — the program output shown on screens / captured for stream
+ *
+ * "Take" copies preview -> live (optionally crossfaded by the renderer).
+ *
+ * Model: a LAYER is a persistent track (name, type, position, visibility).
+ * Each layer owns multiple SHOTS — content variants (a different image,
+ * video, lyric block, song, camera...). Exactly one shot per layer is
+ * active; the preview composes every layer's active shot.
+ *
+ * layer:  { id, type, name, visible, locked, opacity, x, y, w, h,
+ *           shots: [shot], activeShot }
+ * shot:   { id, name, playback: {playing,time,duration,loop}, volume, muted,
+ *           ...type-specific fields (media, fit, text/lrc/style, deviceId...) }
+ *
+ * All coordinates are % of the 1920x1080 stage.
+ */
+
+let seq = 0;
+export const uid = () => `L${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+const freshPlayback = () => ({ playing: false, time: 0, duration: 0, loop: false });
+
+/** Keys that belong to the layer track itself (everything else lives in shots). */
+const LAYER_META_KEYS = new Set([
+  "id", "type", "name", "visible", "locked", "opacity", "previewOff",
+  "x", "y", "w", "h", "shots", "activeShot",
+]);
+
+const GEOM_DEFAULTS = {
+  image: { x: 0, y: 0, w: 100, h: 100 },
+  video: { x: 0, y: 0, w: 100, h: 100 },
+  camera: { x: 0, y: 0, w: 100, h: 100 },
+  text: { x: 8, y: 30, w: 84, h: 40 },
+  audio: { x: 0, y: 0, w: 100, h: 100 },
+  mic: { x: 0, y: 0, w: 100, h: 100 },
+};
+
+const SHOT_DEFAULTS = {
+  image: { fit: "cover", media: null },
+  video: { fit: "contain", media: null },
+  audio: { media: null },
+  camera: { fit: "cover", deviceId: null, facingMode: "user" },
+  mic: {},
+  text: {
+    mode: "plain", // plain | lrc | scroll
+    scrollSpeed: 160, // ticker px/sec on the 1920x1080 stage
+    text: "",
+    title: "",
+    lrc: "",
+    clockLayerId: null,
+    fontFamily: '"Noto Sans Tamil","Noto Serif Tamil","Latha","Nirmala UI",sans-serif',
+    fontSize: 64,
+    color: "#ffffff",
+    titleColor: "", // empty = same as color
+    align: "center",
+    valign: "middle", // top | middle | bottom
+    bold: true,
+    italic: false,
+    outline: true,
+    outlineSize: 2,
+    outlineColor: "rgba(0,0,0,0.92)",
+    shadow: true,
+    shadowOffset: 4,
+    shadowBlur: 18,
+    textOpacity: 1, // glyph opacity 0..1 (box background unaffected)
+    lineHeight: 1.3,
+    letterSpacing: 0, // px
+    wrap: true,
+    autoFit: true, // shrink fontSize until the text fits the layer box
+    boxBg: false,
+    boxColor: "rgba(0,0,0,0.55)",
+    lrcDimOpacity: 0.45, // prev/next LRC line dimming
+  },
+};
+
+const LAYER_NAMES = {
+  image: "Image",
+  video: "Video",
+  text: "Lyrics",
+  audio: "Audio",
+  camera: "Camera",
+  mic: "Microphone",
+};
+
+/** Shot types that render a positioned box on the stage. */
+const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera"]);
+
+function splitInit(init) {
+  const meta = {};
+  const shot = {};
+  for (const [k, v] of Object.entries(init || {})) {
+    (LAYER_META_KEYS.has(k) ? meta : shot)[k] = v;
+  }
+  return { meta, shot };
+}
+
+function makeShot(type, init = {}, fallbackName = "") {
+  const shot = {
+    id: uid(),
+    type,
+    name: "Shot 1",
+    playback: freshPlayback(),
+    volume: 1,
+    muted: false,
+    ...(SHOT_DEFAULTS[type] || {}),
+    ...init,
+  };
+  shot.playback = { ...freshPlayback(), ...(init.playback || {}) };
+  shot.type = init.type || type;
+  shot.name = shot.name || init.media?.name || fallbackName || "Shot 1";
+  return shot;
+}
+
+export function createLayer(type, init = {}) {
+  const { meta, shot: shotInit } = splitInit(init);
+  const shot = makeShot(type, shotInit, meta.name);
+  // Every visual shot owns its position/size — seed geom from the type
+  // defaults (or an explicit init.geom) so nothing depends on layer x/y/w/h.
+  if (GEO_SHOT_TYPES.has(shot.type) && !shot.geom) {
+    shot.geom = { ...(GEOM_DEFAULTS[shot.type] || { x: 0, y: 0, w: 100, h: 100 }) };
+  }
+  return {
+    id: uid(),
+    type,
+    name: LAYER_NAMES[type] || "Layer",
+    visible: true,
+    locked: false,
+    opacity: 1,
+    x: 0,
+    y: 0,
+    w: 100,
+    h: 100,
+    ...(GEOM_DEFAULTS[type] || {}),
+    ...meta,
+    shots: [shot],
+    activeShot: shot.id,
+  };
+}
+
+function normalizeShot(shot, layerType) {
+  const effType = shot.type || layerType;
+  const merged = {
+    volume: 1,
+    muted: false,
+    ...(SHOT_DEFAULTS[effType] || {}),
+    ...shot,
+    id: shot.id || uid(),
+    type: shot.type || layerType,
+    name: shot.name || "Shot",
+  };
+  merged.playback = { ...freshPlayback(), ...(shot.playback || {}) };
+  return merged;
+}
+
+/**
+ * Upgrade a legacy flat layer (content fields on the layer itself) or a
+ * partial layer into the shots model. Idempotent.
+ */
+function normalizeLayer(layer) {
+  const type = layer.type || "image";
+  let shots;
+  if (Array.isArray(layer.shots)) {
+    // shots model (possibly EMPTY — a layer with no shots is valid)
+    shots = layer.shots.map((s) => normalizeShot(s, type));
+  } else {
+    // legacy: everything that isn't layer-meta becomes the first shot
+    const shot = {};
+    for (const [k, v] of Object.entries(layer)) {
+      if (!LAYER_META_KEYS.has(k)) shot[k] = v;
+    }
+    shots = [normalizeShot(shot, type)];
+  }
+  const meta = {};
+  for (const [k, v] of Object.entries(layer)) {
+    if (LAYER_META_KEYS.has(k) && k !== "shots" && k !== "activeShot" && k !== "previewOff") meta[k] = v;
+  }
+  const activeShot = shots.some((s) => s.id === layer.activeShot)
+    ? layer.activeShot
+    : shots[0]?.id || null;
+  // Backfill per-shot geometry from the legacy layer-level box so existing
+  // compositions keep their placement now that shots own their geometry.
+  for (const s of shots) {
+    if (GEO_SHOT_TYPES.has(s.type) && !s.geom) {
+      s.geom = { x: layer.x ?? 0, y: layer.y ?? 0, w: layer.w ?? 100, h: layer.h ?? 100 };
+    }
+  }
+  return {
+    id: layer.id || uid(),
+    type,
+    name: layer.name || LAYER_NAMES[type] || "Layer",
+    visible: layer.visible !== false,
+    locked: !!layer.locked,
+    previewOff: !!layer.previewOff,
+    opacity: layer.opacity ?? 1,
+    x: layer.x ?? 0,
+    y: layer.y ?? 0,
+    w: layer.w ?? 100,
+    h: layer.h ?? 100,
+    shots,
+    activeShot,
+    ...meta,
+  };
+}
+
+/** Resolve a layer to the flat shape renderers/engine consume. */
+export function flatLayer(layer) {
+  if (!layer) return null;
+  const shot =
+    layer.shots?.find((s) => s.id === layer.activeShot) || layer.shots?.[0] || {};
+  const meta = { ...layer };
+  delete meta.shots;
+  delete meta.activeShot;
+  return { ...meta, ...shot, id: layer.id, trackName: layer.name };
+}
+
+export function activeShot(layer) {
+  return layer?.shots?.find((s) => s.id === layer.activeShot) || layer?.shots?.[0] || null;
+}
+
+/** Strip runtime playback before persisting. */
+export function serializeLayers(layers) {
+  return (layers || []).map((l) => ({
+    ...l,
+    shots: (l.shots || []).map((s) => ({ ...s, playback: freshPlayback() })),
+  }));
+}
+
+export function reviveLayer(layer) {
+  return normalizeLayer(layer);
+}
+
+/**
+ * Keep auto-numbered layer names in sync with stack position: "Layer N" where
+ * N counts from the TOP (top = 1). Custom (non "Layer N") names are untouched.
+ * Array order is bottom -> top, so position-from-top = length - index.
+ */
+function renumberStack(layers) {
+  return layers.map((l, i) => {
+    if (!/^Layer \d+$/.test(l.name || "")) return l;
+    const n = layers.length - i;
+    return l.name === `Layer ${n}` ? l : { ...l, name: `Layer ${n}` };
+  });
+}
+
+/**
+ * Keep auto-numbered shot names in sync with position inside their layer:
+ * "Shot N" where N is the 1-based index in the shots array. Custom names
+ * (media file names, user renames, "... copy") are untouched. Same idea as
+ * renumberStack, but scoped to one layer's shot list.
+ */
+function renumberShots(layer) {
+  return {
+    ...layer,
+    shots: (layer.shots || []).map((s, i) =>
+      /^Shot \d+$/.test(s.name || "") && s.name !== `Shot ${i + 1}`
+        ? { ...s, name: `Shot ${i + 1}` }
+        : s
+    ),
+  };
+}
+
+/**
+ * A layer track with NO shots yet — the operator adds shots via the band's
+ * "+ Shot" button. type "audio" is invisible on stage (no picture) until the
+ * first shot gives it real content.
+ */
+function createEmptyLayer(name) {
+  return {
+    id: uid(),
+    type: "audio",
+    name: name || "Layer",
+    visible: true,
+    locked: false,
+    opacity: 1,
+    x: 0,
+    y: 0,
+    w: 100,
+    h: 100,
+    shots: [],
+    activeShot: null,
+  };
+}
+
+/**
+ * First-run deck: four empty layer tracks. Array order is bottom -> top, and
+ * layer names number from the TOP of the stack (top = "Layer 1"), matching
+ * the deck badges, so "Layer 1"/"L1" always agree.
+ */
+function defaultLayers() {
+  return [4, 3, 2, 1].map((n) => createEmptyLayer(`Layer ${n}`));
+}
+
+const DEFAULT_TRANSITION = { type: "cut", durationMs: 600 }; // cut | fade
+
+export class MediaStore {
+  constructor(saved) {
+    const s = saved || {};
+    // Any composition with no layers gets the default 4-layer deck, so an
+    // empty panel always opens with Layer 1-4 to work in.
+    const seedComp = (layers) =>
+      layers?.length ? layers.map(reviveLayer) : defaultLayers();
+    this.state = {
+      preview: {
+        layers: seedComp(s.preview?.layers),
+        takeSeq: 0,
+      },
+      live: {
+        layers: seedComp(s.live?.layers),
+        takeSeq: 0,
+      },
+      programActive: !!s.programActive,
+      transition: { ...DEFAULT_TRANSITION, ...(s.transition || {}) },
+      windows: { preview: false, live: false },
+      mediaBase: "",
+    };
+    this.listeners = new Set();
+  }
+
+  getState() {
+    return this.state;
+  }
+
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit() {
+    for (const fn of this.listeners) fn(this.state);
+  }
+
+  // ---------- layer track operations ----------
+
+  addLayer(compName, type, init = {}) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    const layer = createLayer(type, init);
+    this.state = {
+      ...this.state,
+      // new tracks start at the BOTTOM of the stack (index 0)
+      [compName]: { ...comp, layers: renumberStack([layer, ...comp.layers]) },
+    };
+    this.emit();
+    return { layerId: layer.id, shotId: layer.activeShot };
+  }
+
+  /** Add an empty layer track (no shots) at the BOTTOM of the stack. */
+  addEmptyLayer(compName, name) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    const layer = createEmptyLayer(name);
+    this.state = {
+      ...this.state,
+      [compName]: { ...comp, layers: renumberStack([layer, ...comp.layers]) },
+    };
+    this.emit();
+    return { layerId: layer.id };
+  }
+
+  /** Patch layer-meta fields; shot fields are routed into the active shot. */
+  updateLayer(compName, id, patch) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    const metaPatch = {};
+    const shotPatch = {};
+    for (const [k, v] of Object.entries(patch || {})) {
+      (LAYER_META_KEYS.has(k) ? metaPatch : shotPatch)[k] = v;
+    }
+    const layers = comp.layers.map((l) => {
+      if (l.id !== id) return l;
+      let next = { ...l, ...metaPatch };
+      if (Object.keys(shotPatch).length > 0) {
+        next = {
+          ...next,
+          shots: next.shots.map((s) => {
+            if (s.id !== next.activeShot) return s;
+            const merged = { ...s, ...shotPatch };
+            if (shotPatch.playback) {
+              merged.playback = { ...s.playback, ...shotPatch.playback };
+            }
+            return merged;
+          }),
+        };
+      }
+      return next;
+    });
+    this.state = { ...this.state, [compName]: { ...comp, layers } };
+    this.emit();
+  }
+
+  removeLayer(compName, id) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    this.state = {
+      ...this.state,
+      [compName]: {
+        ...comp,
+        layers: renumberStack(comp.layers.filter((l) => l.id !== id)),
+      },
+    };
+    this.emit();
+  }
+
+  duplicateLayer(compName, id) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    const idx = comp.layers.findIndex((l) => l.id === id);
+    if (idx < 0) return;
+    const src = comp.layers[idx];
+    const copy = structuredClone(src);
+    copy.id = uid();
+    copy.name = `${copy.name || copy.type} copy`;
+    // Preserve WHICH shot was active (by position), then give every shot a
+    // fresh id — the clone must not share shot ids with the original.
+    const activeIdx = Math.max(
+      0,
+      src.shots.findIndex((s) => s.id === src.activeShot)
+    );
+    for (const s of copy.shots) s.id = uid();
+    copy.activeShot = copy.shots[activeIdx]?.id || copy.shots[0]?.id || null;
+    for (const s of copy.shots) s.playback = freshPlayback();
+    const layers = [...comp.layers];
+    layers.splice(idx + 1, 0, copy);
+    this.state = {
+      ...this.state,
+      [compName]: { ...comp, layers: renumberStack(layers) },
+    };
+    this.emit();
+    return copy.id;
+  }
+
+  /** dir: +1 = forward (toward top of stack), -1 = backward */
+  moveLayer(compName, id, dir) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    const idx = comp.layers.findIndex((l) => l.id === id);
+    const to = idx + dir;
+    if (idx < 0 || to < 0 || to >= comp.layers.length) return;
+    const layers = [...comp.layers];
+    [layers[idx], layers[to]] = [layers[to], layers[idx]];
+    this.state = {
+      ...this.state,
+      [compName]: { ...comp, layers: renumberStack(layers) },
+    };
+    this.emit();
+  }
+
+  // ---------- shot operations ----------
+
+  findLayer(compName, layerId) {
+    return this.state[compName]?.layers?.find((l) => l.id === layerId);
+  }
+
+  mapLayer(compName, layerId, fn) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    const layers = comp.layers.map((l) => (l.id === layerId ? fn(l) : l));
+    this.state = { ...this.state, [compName]: { ...comp, layers } };
+    this.emit();
+  }
+
+  /** Patch fields on a specific shot (active or not). */
+  updateShot(compName, layerId, shotId, patch) {
+    this.mapLayer(compName, layerId, (l) => ({
+      ...l,
+      shots: l.shots.map((s) => {
+        if (s.id !== shotId) return s;
+        const merged = { ...s, ...patch };
+        if (patch.playback) merged.playback = { ...s.playback, ...patch.playback };
+        return merged;
+      }),
+    }));
+  }
+
+  /** Make a shot the single active shot of its layer; clicking a shot also
+   *  restores a layer that was removed from the screen (previewOff). */
+  selectShot(compName, layerId, shotId) {
+    this.mapLayer(compName, layerId, (l) =>
+      l.shots.some((s) => s.id === shotId)
+        ? { ...l, activeShot: shotId, previewOff: false }
+        : l
+    );
+  }
+
+  /**
+   * Add a shot of the given type (shots in one layer may be mixed types).
+   * Becomes the layer's active shot. init may carry type-specific fields.
+   */
+  addShot(compName, layerId, init = {}) {
+    const { type, ...rest } = init;
+    let newId = null;
+    this.mapLayer(compName, layerId, (l) => {
+      const shot = makeShot(type || l.type, rest, l.name);
+      // Seed the new shot's box from the active shot's geom (or the layer's
+      // legacy box) so it appears where the layer currently shows content.
+      if (GEO_SHOT_TYPES.has(shot.type) && !shot.geom) {
+        const base = l.shots.find((s) => s.id === l.activeShot)?.geom || l;
+        shot.geom = {
+          x: base?.x ?? 0,
+          y: base?.y ?? 0,
+          w: base?.w ?? 100,
+          h: base?.h ?? 100,
+        };
+      }
+      newId = shot.id;
+      return renumberShots({
+        ...l,
+        shots: [...l.shots, shot],
+        activeShot: shot.id,
+        previewOff: false, // a freshly added shot is meant to be seen
+      });
+    });
+    return newId;
+  }
+
+  duplicateShot(compName, layerId, shotId) {
+    let newId = null;
+    this.mapLayer(compName, layerId, (l) => {
+      const idx = l.shots.findIndex((s) => s.id === shotId);
+      if (idx < 0) return l;
+      const copy = structuredClone(l.shots[idx]);
+      copy.id = uid();
+      copy.name = `${copy.name || "Shot"} copy`;
+      copy.playback = freshPlayback();
+      // Give the copy its own geometry box (snapshot of the effective box)
+      // so it no longer shares position with the original — moving or
+      // resizing one afterwards won't drag the other along.
+      if (GEO_SHOT_TYPES.has(copy.type) && !copy.geom) {
+        const base = l.shots.find((s) => s.id === l.activeShot)?.geom || l;
+        copy.geom = {
+          x: base?.x ?? 0,
+          y: base?.y ?? 0,
+          w: base?.w ?? 100,
+          h: base?.h ?? 100,
+        };
+      }
+      newId = copy.id;
+      const shots = [...l.shots];
+      shots.splice(idx + 1, 0, copy);
+      return renumberShots({ ...l, shots });
+    });
+    return newId;
+  }
+
+  removeShot(compName, layerId, shotId) {
+    this.mapLayer(compName, layerId, (l) => {
+      const shots = l.shots.filter((s) => s.id !== shotId);
+      let activeShot = l.activeShot;
+      if (activeShot === shotId) {
+        const idx = Math.min(
+          l.shots.findIndex((s) => s.id === shotId),
+          shots.length - 1
+        );
+        activeShot = shots[Math.max(0, idx)]?.id || null;
+      }
+      return renumberShots({ ...l, shots, activeShot });
+    });
+  }
+
+  /**
+   * Move a shot within its layer's shot list, or into another layer.
+   * toIndex is the insertion boundary in the TARGET layer's shots array in
+   * original-array coordinates; for same-layer moves the store adjusts for
+   * the removed shot. Shot order is cosmetic (one shot is active per layer)
+   * but drives the deck's chip order.
+   */
+  moveShot(compName, srcLayerId, shotId, dstLayerId, toIndex) {
+    const comp = this.state[compName];
+    if (!comp) return;
+    const src = comp.layers.find((l) => l.id === srcLayerId);
+    const shot = src?.shots.find((s) => s.id === shotId);
+    if (!src || !shot) return;
+    const dst = comp.layers.find((l) => l.id === (dstLayerId || srcLayerId)) || src;
+    const same = src.id === dst.id;
+    const layers = comp.layers.map((l) => {
+      if (same) {
+        if (l.id !== src.id) return l;
+        const fromIdx = l.shots.findIndex((s) => s.id === shotId);
+        const shots = l.shots.filter((s) => s.id !== shotId);
+        // toIndex counted the dragged shot itself when it sat before the slot
+        let idx = toIndex ?? shots.length;
+        if (idx > fromIdx) idx -= 1;
+        idx = Math.max(0, Math.min(idx, shots.length));
+        shots.splice(idx, 0, shot);
+        return renumberShots({ ...l, shots });
+      }
+      if (l.id === src.id) {
+        const fromIdx = l.shots.findIndex((s) => s.id === shotId);
+        const shots = l.shots.filter((s) => s.id !== shotId);
+        const activeShot =
+          l.activeShot === shotId
+            ? shots[Math.min(fromIdx, shots.length - 1)]?.id || null
+            : l.activeShot;
+        return renumberShots({ ...l, shots, activeShot });
+      }
+      if (l.id === dst.id) {
+        const shots = [...l.shots];
+        const idx = Math.max(0, Math.min(toIndex ?? shots.length, shots.length));
+        shots.splice(idx, 0, shot);
+        return renumberShots({
+          ...l,
+          shots,
+          // an empty layer adopts the incoming shot as active
+          activeShot: l.activeShot || shot.id,
+        });
+      }
+      return l;
+    });
+    this.state = { ...this.state, [compName]: { ...comp, layers } };
+    this.emit();
+  }
+
+  // ---------- composition operations ----------
+
+  take() {
+    const preview = this.state.preview;
+    const live = this.state.live;
+    this.state = {
+      ...this.state,
+      live: {
+        ...live,
+        layers: structuredClone(preview.layers),
+        takeSeq: live.takeSeq + 1,
+      },
+    };
+    this.emit();
+  }
+
+  clearLive() {
+    const live = this.state.live;
+    this.state = {
+      ...this.state,
+      live: { ...live, layers: [], takeSeq: live.takeSeq + 1 },
+    };
+    this.emit();
+  }
+
+  setProgramActive(active) {
+    this.state = { ...this.state, programActive: !!active };
+    this.emit();
+  }
+
+  setTransition(patch) {
+    this.state = {
+      ...this.state,
+      transition: { ...this.state.transition, ...patch },
+    };
+    this.emit();
+  }
+
+  setWindowFlag(name, open) {
+    this.state = {
+      ...this.state,
+      windows: { ...this.state.windows, [name]: !!open },
+    };
+    this.emit();
+  }
+
+  setMediaBase(base) {
+    this.state = { ...this.state, mediaBase: base };
+    this.emit();
+  }
+
+  /**
+   * Clock reports from the media engine (the control window owns the real
+   * playback clocks). Writes into each layer's ACTIVE shot.
+   * updates: [{ comp, layerId, time, duration, ended }]
+   */
+  applyTimeUpdates(updates) {
+    if (!Array.isArray(updates) || updates.length === 0) return;
+    const byComp = { preview: new Map(), live: new Map() };
+    for (const u of updates) {
+      if (!u || !u.layerId) continue;
+      byComp[u.comp]?.set(u.layerId, u);
+    }
+    let changed = false;
+    const next = { ...this.state };
+    for (const compName of ["preview", "live"]) {
+      const map = byComp[compName];
+      if (map.size === 0) continue;
+      const comp = this.state[compName];
+      let compChanged = false;
+      const layers = comp.layers.map((l) => {
+        const u = map.get(l.id);
+        if (!u) return l;
+        compChanged = true;
+        return {
+          ...l,
+          shots: l.shots.map((s) => {
+            if (s.id !== l.activeShot) return s;
+            const playing = u.ended && !s.playback.loop ? false : s.playback.playing;
+            return {
+              ...s,
+              playback: {
+                ...s.playback,
+                time: u.time,
+                duration: u.duration || s.playback.duration,
+                playing,
+              },
+            };
+          }),
+        };
+      });
+      if (compChanged) {
+        next[compName] = { ...comp, layers };
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    this.state = next;
+    this.emit();
+  }
+}

@@ -58,14 +58,14 @@
   {
     "code": "1SA",
     "engName": "1 Samuel",
-    "name": "1 சாமுவேல",
+    "name": "1 சாமுவேல்",
     "testament": "OT",
     "chapters": 31
   },
   {
     "code": "2SA",
     "engName": "2 Samuel",
-    "name": "2 சாமுவேல",
+    "name": "2 சாமுவேல்",
     "testament": "OT",
     "chapters": 24
   },
@@ -184,7 +184,7 @@
   {
     "code": "DAN",
     "engName": "Daniel",
-    "name": "தானியேல",
+    "name": "தானியேல்",
     "testament": "OT",
     "chapters": 12
   },

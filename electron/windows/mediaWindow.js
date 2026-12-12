@@ -1,0 +1,66 @@
+import { BrowserWindow } from "electron";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadRenderer } from "../config/renderer.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+function mediaWebPreferences() {
+  return {
+    preload: path.join(__dirname, "../preload/preload.cjs"),
+    contextIsolation: true,
+    nodeIntegration: false,
+  };
+}
+
+/** Dedicated control window for the media/stage presenter (layers, preview, live). */
+export async function createMediaControlWindow() {
+  const window = new BrowserWindow({
+    width: 1500,
+    height: 950,
+    minWidth: 1100,
+    minHeight: 700,
+    autoHideMenuBar: true,
+    title: "FaithPresenter — Media",
+    backgroundColor: "#1e1e1e",
+    webPreferences: mediaWebPreferences(),
+  });
+  await loadRenderer(window, "media");
+  return window;
+}
+
+/** Optional pop-out preview monitor (draft composition). */
+export async function createPreviewWindow() {
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 760,
+    minWidth: 640,
+    minHeight: 360,
+    autoHideMenuBar: true,
+    title: "Media Preview",
+    backgroundColor: "#000000",
+    webPreferences: mediaWebPreferences(),
+  });
+  await loadRenderer(window, "media-preview");
+  return window;
+}
+
+/**
+ * Optional pop-out program monitor. Windowed = clean OBS "window capture"
+ * target; can be sent fullscreen on a display for confidence monitoring.
+ */
+export async function createLiveWindow() {
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 760,
+    minWidth: 640,
+    minHeight: 360,
+    autoHideMenuBar: true,
+    title: "Media Live",
+    backgroundColor: "#000000",
+    webPreferences: mediaWebPreferences(),
+  });
+  await loadRenderer(window, "media-live");
+  return window;
+}

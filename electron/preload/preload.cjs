@@ -26,3 +26,38 @@ contextBridge.exposeInMainWorld("bibleApi", {
   getLocalIndex: (dir) => ipcRenderer.invoke("bible:localIndex", { dir }),
   getLocalBook: (dir, book) => ipcRenderer.invoke("bible:localChapter", { dir, book }),
 });
+
+contextBridge.exposeInMainWorld("mediaApi", {
+  getState: () => ipcRenderer.invoke("media:getState"),
+  onState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on("media:state", listener);
+    return () => ipcRenderer.removeListener("media:state", listener);
+  },
+  addLayer: (comp, type, init) => ipcRenderer.invoke("media:addLayer", comp, type, init),
+  addEmptyLayer: (comp, name) => ipcRenderer.invoke("media:addEmptyLayer", comp, name),
+  updateLayer: (comp, id, patch) => ipcRenderer.send("media:updateLayer", comp, id, patch),
+  removeLayer: (comp, id) => ipcRenderer.send("media:removeLayer", comp, id),
+  duplicateLayer: (comp, id) => ipcRenderer.invoke("media:duplicateLayer", comp, id),
+  moveLayer: (comp, id, dir) => ipcRenderer.send("media:moveLayer", comp, id, dir),
+  addShot: (comp, layerId, init) => ipcRenderer.invoke("media:addShot", comp, layerId, init),
+  duplicateShot: (comp, layerId, shotId) => ipcRenderer.invoke("media:duplicateShot", comp, layerId, shotId),
+  removeShot: (comp, layerId, shotId) => ipcRenderer.send("media:removeShot", comp, layerId, shotId),
+  moveShot: (comp, srcLayerId, shotId, dstLayerId, toIndex) =>
+    ipcRenderer.send("media:moveShot", comp, srcLayerId, shotId, dstLayerId, toIndex),
+  selectShot: (comp, layerId, shotId) => ipcRenderer.send("media:selectShot", comp, layerId, shotId),
+  updateShot: (comp, layerId, shotId, patch) =>
+    ipcRenderer.send("media:updateShot", comp, layerId, shotId, patch),
+  take: () => ipcRenderer.send("media:take"),
+  clearLive: () => ipcRenderer.send("media:clearLive"),
+  setProgramActive: (active) => ipcRenderer.send("media:setProgramActive", active),
+  setTransition: (patch) => ipcRenderer.send("media:setTransition", patch),
+  timeBatch: (updates) => ipcRenderer.send("media:timeBatch", updates),
+  pickFile: (kind) => ipcRenderer.invoke("media:pickFile", kind),
+  pickText: () => ipcRenderer.invoke("media:pickText"),
+  openPreview: () => ipcRenderer.send("media:openPreview"),
+  closePreview: () => ipcRenderer.send("media:closePreview"),
+  openLive: () => ipcRenderer.send("media:openLive"),
+  closeLive: () => ipcRenderer.send("media:closeLive"),
+  fullscreenLive: () => ipcRenderer.send("media:fullscreenLive"),
+});

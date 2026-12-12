@@ -1,0 +1,529 @@
+import { useState } from "react";
+import { mediaUrl } from "../../../shared/media";
+import { outlineShadow } from "../mediaout/textUtils";
+import styles from "./MediaLayout.module.css";
+
+const TYPE_ICON = { image: "IMG", video: "VID", text: "TXT", audio: "AUD", camera: "CAM", mic: "MIC" };
+const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera"]);
+const SHOT_TYPES = [
+  ["image", "IMG"],
+  ["video", "VID"],
+  ["text", "TXT"],
+  ["audio", "AUD"],
+  ["camera", "CAM"],
+  ["mic", "MIC"],
+];
+
+/** Lyric lines for a text shot: plain text lines, or LRC cues with tags stripped. */
+function textLines(shot) {
+  const raw = shot.mode === "lrc" ? shot.lrc || "" : shot.text || "";
+  return raw
+    .split("\n")
+    .map((l) => l.replace(/^(\s*\[[^\]]*\])+\s*/, "").trim())
+    .filter(Boolean);
+}
+
+function shotSnippet(shot) {
+  switch (shot.type) {
+    case "text": {
+      const lines = textLines(shot);
+      if (shot.mode === "lrc") {
+        const n = (shot.lrc || "").split("\n").filter((l) => /^\s*\[\d{1,2}:\d{1,2}/.test(l)).length;
+        return n ? `timed lyrics · ${n} cues` : "timed lyrics · empty";
+      }
+      return lines.length ? `text · ${lines.length} line${lines.length === 1 ? "" : "s"}` : "empty text";
+    }
+    case "image":
+    case "video":
+    case "audio":
+      return shot.media?.name || "no file";
+    case "camera":
+      return shot.facingMode === "environment" ? "back camera" : "camera";
+    case "mic":
+      return "microphone";
+    default:
+      return "";
+  }
+}
+
+/**
+ * "Screenshot" of one shot: a black stage field with the shot's real box
+ * (shot.geom override or the layer track's x/y/w/h) and the shot's real
+ * styling — so the chip shows what the shot looks like and where it sits.
+ */
+function TextShotThumb({ shot, layer }) {
+  const g = shot.geom || layer || {};
+  const x = g.x ?? 0;
+  const y = g.y ?? 0;
+  const w = g.w ?? 100;
+  const h = g.h ?? 100;
+
+  const isScroll = shot.mode === "scroll";
+  const allLines = isScroll
+    ? [(shot.text || shot.title || "").replace(/\s*\n\s*/g, " • ").trim()].filter(Boolean)
+    : textLines(shot);
+  const MAX_THUMB_LINES = 30;
+  const shown = allLines.slice(0, MAX_THUMB_LINES);
+  const hiddenCount = allLines.length - shown.length;
+  const hasTitle = !!shot.title && !isScroll;
+
+  // Uniform zoom of the 1920x1080 stage into the ~72px thumb, exaggerated
+  // ~2.2x for readability — every px-valued style scales by the same factor
+  // so proportions stay faithful to the preview.
+  const k = 0.15;
+  const lineHeight = shot.lineHeight || 1.3;
+  let fontSize = (shot.fontSize || 64) * k;
+
+  // Always shrink-to-fit so the thumbnail shows the FULL text like a
+  // screenshot of the monitor region — two passes because chars-per-line
+  // depends on the font size we're solving for.
+  {
+    const boxWPx = (w / 100) * 112; // ~112px thumb width
+    const boxHPx = (h / 100) * 72;
+    const avail = boxHPx - (shot.boxBg ? boxHPx * 0.04 : 0);
+    for (let pass = 0; pass < 2; pass++) {
+      const charsPerLine = Math.max(1, Math.floor(boxWPx / (fontSize * 0.55)));
+      let rows = (hasTitle ? 1 : 0) + (hiddenCount > 0 ? 1 : 0);
+      for (const ln of shown) rows += Math.max(1, Math.ceil(ln.length / charsPerLine));
+      const need = fontSize * lineHeight * Math.max(rows, 1);
+      if (need <= avail || avail <= 0) break;
+      fontSize = Math.max(3, fontSize * (avail / need));
+    }
+  }
+
+  const shadows = [];
+  if (shot.outline) {
+    shadows.push(
+      outlineShadow(Math.max(0.4, (shot.outlineSize || 2) * k), shot.outlineColor || "rgba(0,0,0,0.92)")
+    );
+  }
+  if (shot.shadow) {
+    shadows.push(
+      `0 ${(shot.shadowOffset ?? 4) * k}px ${(shot.shadowBlur ?? 18) * k}px rgba(0,0,0,0.65)`
+    );
+  }
+
+  const justify =
+    shot.valign === "top" ? "flex-start" : shot.valign === "bottom" ? "flex-end" : "center";
+  const wrap = shot.wrap !== false;
+
+  return (
+    <div className={styles.shotStagePrev}>
+      <div
+        style={{
+          position: "absolute",
+          left: `${x}%`,
+          top: `${y}%`,
+          width: `${w}%`,
+          height: `${h}%`,
+          overflow: "hidden",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: justify,
+          opacity: layer?.opacity ?? 1,
+          background: shot.boxBg ? shot.boxColor || "rgba(0,0,0,0.55)" : undefined,
+          borderRadius: shot.boxBg ? 3 : undefined,
+          padding: shot.boxBg ? "2% 3%" : undefined,
+          boxSizing: "border-box",
+        }}
+      >
+        <div
+          style={{
+            width: "100%",
+            opacity: shot.textOpacity ?? 1,
+            fontFamily: shot.fontFamily || "sans-serif",
+            fontSize: `${fontSize}px`,
+            fontWeight: shot.bold ? 700 : 400,
+            fontStyle: shot.italic ? "italic" : "normal",
+            color: shot.color || "#fff",
+            lineHeight: shot.lineHeight || 1.3,
+            letterSpacing: `${(shot.letterSpacing || 0) * k}px`,
+            textAlign: shot.align || "center",
+            whiteSpace: wrap ? "normal" : "nowrap",
+            overflowWrap: wrap ? "break-word" : "normal",
+            textShadow: shadows.length ? shadows.join(", ") : undefined,
+          }}
+        >
+          {hasTitle && (
+            <div style={{ fontSize: "0.6em", opacity: 0.8, color: shot.titleColor || undefined }}>
+              {shot.title}
+            </div>
+          )}
+          {shown.map((l, i) => (
+            <div key={i}>{l}</div>
+          ))}
+          {hiddenCount > 0 && <div style={{ opacity: 0.6 }}>+{hiddenCount} more…</div>}
+          {!shown.length && <span style={{ opacity: 0.5 }}>No text</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Shot content preview — fills the chip's preview area.
+ * Media shots show their thumbnail; text shots show a styled miniature of
+ * their stage placement; audio/camera/mic show a large type icon.
+ */
+function ShotThumb({ shot, layer }) {
+  const src = mediaUrl(shot.media?.path);
+  if (shot.type === "image" && src) {
+    return <img className={styles.shotThumb} src={src} alt="" draggable={false} />;
+  }
+  if (shot.type === "video" && src) {
+    return <video className={styles.shotThumb} src={src} muted playsInline preload="metadata" />;
+  }
+  if (shot.type === "text") {
+    return <TextShotThumb shot={shot} layer={layer} />;
+  }
+  return <span className={styles.shotIcon}>{TYPE_ICON[shot.type] || "?"}</span>;
+}
+
+/** 9-position dock presets + full frame, written as shot geometry %. */
+const GEOM_PRESETS = [
+  ["Full", { x: 0, y: 0, w: 100, h: 100 }],
+  ["Top", { x: 0, y: 0, w: 100, h: 33.33 }],
+  ["Center", { x: 0, y: 33.33, w: 100, h: 33.34 }],
+  ["Bottom", { x: 0, y: 66.67, w: 100, h: 33.33 }],
+  ["Top L", { x: 0, y: 0, w: 50, h: 50 }],
+  ["Top R", { x: 50, y: 0, w: 50, h: 50 }],
+  ["Bot L", { x: 0, y: 50, w: 50, h: 50 }],
+  ["Bot R", { x: 50, y: 50, w: 50, h: 50 }],
+];
+
+function LayerSettingsBar({ layer, layerIndex, layerCount, onPatchLayer, onPatchShot, onRemoveLayer, onDuplicateLayer, onMoveLayer }) {
+  // Position/size lives on the ACTIVE shot now — the layer track no longer
+  // owns a geometry box. Controls below edit that shot's `geom`.
+  const shot = layer.shots?.find((s) => s.id === layer.activeShot) || layer.shots?.[0] || null;
+  const geoShot = shot && GEO_SHOT_TYPES.has(shot.type) ? shot : null;
+  const g = { x: 0, y: 0, w: 100, h: 100, ...(geoShot?.geom || {}) };
+  const patchGeom = (patch) =>
+    geoShot && onPatchShot?.(layer.id, geoShot.id, { geom: { ...g, ...patch } });
+  return (
+    <div className={styles.layerSettingsBar}>
+      <input
+        className={styles.textInput}
+        style={{ maxWidth: 180 }}
+        value={layer.name || ""}
+        placeholder="Layer name"
+        onChange={(e) => onPatchLayer(layer.id, { name: e.target.value })}
+      />
+      <label className={styles.chk} title="Layer opacity">
+        Opacity
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={layer.opacity ?? 1}
+          onChange={(e) => onPatchLayer(layer.id, { opacity: Number(e.target.value) })}
+          style={{ width: 80 }}
+        />
+        <span className={styles.mono}>{Math.round((layer.opacity ?? 1) * 100)}%</span>
+      </label>
+      {geoShot ? (
+        <>
+          <div className={styles.geomGrid} title={`Position of "${geoShot.name || "active shot"}"`}>
+            {(["x", "y", "w", "h"]).map((k) => (
+              <label key={k} className={styles.geomCell}>
+                <span>{k.toUpperCase()}</span>
+                <input
+                  className={styles.numInput}
+                  type="number"
+                  min={0}
+                  max={100}
+                  value={g[k] ?? 0}
+                  onChange={(e) =>
+                    patchGeom({ [k]: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })
+                  }
+                />
+              </label>
+            ))}
+          </div>
+          <div className={styles.presetRow} title="Position presets — snap the active shot's box">
+            {GEOM_PRESETS.map(([label, geom]) => (
+              <button
+                key={label}
+                className={styles.miniBtn}
+                onClick={() => patchGeom(geom)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <span className={styles.mono} title="Add a visual shot (image/video/text/camera) to position it">
+          position: per-shot
+        </span>
+      )}
+      <div className={styles.btnRow}>
+        <button className={styles.miniBtn} disabled={layerIndex >= layerCount - 1} onClick={() => onMoveLayer(layer.id, 1)}>▲ Fwd</button>
+        <button className={styles.miniBtn} disabled={layerIndex <= 0} onClick={() => onMoveLayer(layer.id, -1)}>▼ Back</button>
+        <button className={styles.miniBtn} onClick={() => onDuplicateLayer(layer.id)}>Duplicate</button>
+        <button className={`${styles.miniBtn} ${styles.btnDanger}`} onClick={() => onRemoveLayer(layer.id)}>Delete</button>
+      </div>
+    </div>
+  );
+}
+
+function LayerBand({
+  layer,
+  layerIndex,
+  layerCount,
+  selShot,
+  onSelectShot,
+  onPatchLayer,
+  onPatchShot,
+  onAddShot,
+  onDuplicateShot,
+  onRemoveShot,
+  onMoveShot,
+  onRemoveLayer,
+  onDuplicateLayer,
+  onMoveLayer,
+}) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [dragId, setDragId] = useState(null); // shot id being dragged
+  const [dropHint, setDropHint] = useState(null); // { id, side } | { append: true }
+  const shots = layer.shots || [];
+  const hidden = layer.visible === false;
+  const offScreen = !!layer.previewOff;
+
+  const pickShotType = async (type) => {
+    setPickerOpen(false);
+    await onAddShot(layer.id, type);
+  };
+
+  const shotDragStart = (e, s) => {
+    e.dataTransfer.setData(
+      "application/x-fp-shot",
+      JSON.stringify({ layerId: layer.id, shotId: s.id })
+    );
+    e.dataTransfer.effectAllowed = "move";
+    setDragId(s.id);
+  };
+
+  const shotDragEnd = () => {
+    setDragId(null);
+    setDropHint(null);
+  };
+
+  // Drop on a chip: left half inserts before it, right half after it.
+  const shotDrop = (e, s) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const raw = e.dataTransfer.getData("application/x-fp-shot");
+    setDropHint(null);
+    if (!raw) return;
+    try {
+      const d = JSON.parse(raw);
+      const i = shots.findIndex((x) => x.id === s.id);
+      const r = e.currentTarget.getBoundingClientRect();
+      const before = e.clientX < r.left + r.width / 2;
+      onMoveShot?.(d.layerId, d.shotId, layer.id, i + (before ? 0 : 1));
+    } catch {
+      /* malformed drag payload */
+    }
+  };
+
+  return (
+    <div className={`${styles.band} ${hidden ? styles.bandHidden : ""} ${offScreen ? styles.bandOff : ""}`}>
+      <div className={styles.bandMain}>
+        <div
+          className={styles.bandMeta}
+          title={offScreen ? "Show layer on screen" : "Remove layer from screen"}
+          onClick={() => onPatchLayer(layer.id, { previewOff: !offScreen })}
+        >
+          <span className={styles.bandBadge}>L{layerCount - layerIndex}</span>
+          <span className={styles.bandName}>
+            {layer.name || layer.type}
+            {offScreen && <span className={styles.bandOffTag}>OFF</span>}
+            <span className={styles.bandCount}>{shots.length}</span>
+          </span>
+          <span className={styles.bandBtns} onClick={(e) => e.stopPropagation()}>
+            <button
+              title={offScreen ? "Show layer on screen" : "Remove layer from screen"}
+              className={offScreen ? styles.bandOffBtn : ""}
+              onClick={() => onPatchLayer(layer.id, { previewOff: !offScreen })}
+            >
+              ⏻
+            </button>
+            <button
+              title={hidden ? "Show layer" : "Hide layer"}
+              onClick={() => onPatchLayer(layer.id, { visible: !hidden })}
+            >
+              {hidden ? "○" : "●"}
+            </button>
+            <button
+              title={settingsOpen ? "Close layer settings" : "Layer settings"}
+              className={settingsOpen ? styles.miniBtnActive : ""}
+              onClick={() => setSettingsOpen((v) => !v)}
+            >
+              ⚙
+            </button>
+          </span>
+        </div>
+
+        <div
+          className={`${styles.bandShots} ${dropHint?.append ? styles.bandShotsDrop : ""}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            setDropHint({ append: true });
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setDropHint(null);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const raw = e.dataTransfer.getData("application/x-fp-shot");
+            setDropHint(null);
+            if (!raw) return;
+            try {
+              const d = JSON.parse(raw);
+              onMoveShot?.(d.layerId, d.shotId, layer.id, shots.length);
+            } catch {
+              /* malformed drag payload */
+            }
+          }}
+        >
+          {shots.map((s) => {
+            const active = s.id === layer.activeShot;
+            const selected = selShot?.layerId === layer.id && selShot?.shotId === s.id;
+            const hint = dropHint?.id === s.id ? dropHint.side : null;
+            return (
+              <div
+                key={s.id}
+                className={`${styles.shotChip} ${active ? styles.shotChipActive : ""} ${selected ? styles.shotChipSel : ""} ${dragId === s.id ? styles.shotChipDragging : ""} ${hint === "before" ? styles.shotChipDropBefore : ""} ${hint === "after" ? styles.shotChipDropAfter : ""}`}
+                draggable
+                onDragStart={(e) => shotDragStart(e, s)}
+                onDragEnd={shotDragEnd}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setDropHint({
+                    id: s.id,
+                    side: e.clientX < r.left + r.width / 2 ? "before" : "after",
+                  });
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget)) {
+                    setDropHint((h) => (h?.id === s.id ? null : h));
+                  }
+                }}
+                onDrop={(e) => shotDrop(e, s)}
+                onClick={() => onSelectShot(layer.id, s.id)}
+                title={`${s.name || "Shot"} — ${shotSnippet(s)} (drag to reorder)`}
+              >
+                <div className={styles.shotChipPrev}>
+                  <ShotThumb shot={s} layer={layer} />
+                  <span className={styles.shotChipDot}>{active ? "●" : ""}</span>
+                  <span className={styles.shotChipBtns} onClick={(e) => e.stopPropagation()}>
+                    <button title="Duplicate shot" onClick={() => onDuplicateShot(layer.id, s.id)}>⧉</button>
+                    <button title="Delete shot" onClick={() => onRemoveShot(layer.id, s.id)}>✕</button>
+                  </span>
+                </div>
+                <span className={styles.shotChipName}>{s.name || "Shot"}</span>
+                <span className={styles.shotChipSub}>{shotSnippet(s)}</span>
+              </div>
+            );
+          })}
+
+          {pickerOpen ? (
+            <div className={styles.typePicker}>
+              {SHOT_TYPES.map(([type, label]) => (
+                <button key={type} className={styles.typeBtn} onClick={() => pickShotType(type)}>
+                  {label}
+                </button>
+              ))}
+              <button className={styles.miniBtn} onClick={() => setPickerOpen(false)}>✕</button>
+            </div>
+          ) : (
+            <button
+              className={styles.addShotBtn}
+              title="Add shot to this layer"
+              onClick={() => setPickerOpen(true)}
+            >
+              + Shot
+            </button>
+          )}
+        </div>
+      </div>
+
+      {settingsOpen && (
+        <LayerSettingsBar
+          layer={layer}
+          layerIndex={layerIndex}
+          layerCount={layerCount}
+          onPatchLayer={onPatchLayer}
+          onPatchShot={onPatchShot}
+          onRemoveLayer={onRemoveLayer}
+          onDuplicateLayer={onDuplicateLayer}
+          onMoveLayer={onMoveLayer}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Bottom "deck": one horizontal band per layer (top of stack first).
+ * Each band lists its shots as chips — mixed types allowed, one active.
+ */
+export default function LayerList({
+  layers,
+  editing,
+  selShot,
+  onSelectShot,
+  onPatchLayer,
+  onPatchShot,
+  onAddLayer,
+  onAddShot,
+  onDuplicateShot,
+  onRemoveShot,
+  onMoveShot,
+  onRemoveLayer,
+  onDuplicateLayer,
+  onMoveLayer,
+}) {
+  const ordered = [...(layers || [])].reverse(); // topmost layer first
+  return (
+    <div className={styles.deck}>
+      <div className={styles.deckHead}>
+        <span className={styles.deckTitle}>
+          Layers{editing ? ` · ${String(editing).toUpperCase()}` : ""}
+        </span>
+      </div>
+      <div className={styles.deckBody}>
+        {ordered.length === 0 && (
+          <div className={styles.empty}>No layers yet</div>
+        )}
+        {ordered.map((l) => (
+          <LayerBand
+            key={l.id}
+            layer={l}
+            layerIndex={layers.findIndex((x) => x.id === l.id)}
+            layerCount={layers.length}
+            selShot={selShot}
+            onSelectShot={onSelectShot}
+            onPatchLayer={onPatchLayer}
+            onPatchShot={onPatchShot}
+            onAddShot={onAddShot}
+            onDuplicateShot={onDuplicateShot}
+            onRemoveShot={onRemoveShot}
+            onMoveShot={onMoveShot}
+            onRemoveLayer={onRemoveLayer}
+            onDuplicateLayer={onDuplicateLayer}
+            onMoveLayer={onMoveLayer}
+          />
+        ))}
+        <button className={styles.addLayerBtn} onClick={() => onAddLayer()}>
+          + Add layer
+        </button>
+      </div>
+    </div>
+  );
+}
