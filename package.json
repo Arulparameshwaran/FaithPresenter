@@ -3,16 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "main":"electron/main/main.js",
+  "main": "electron/main/main.js",
   "scripts": {
     "dev": "vite",
-    "electron":"electron .",
-    "start":"concurrently \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron\"",
+    "electron": "electron .",
+    "start": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron\"",
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@meshesha/pptxjs": "^2.0.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7"
   },

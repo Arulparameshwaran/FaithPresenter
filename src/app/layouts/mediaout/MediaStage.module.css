@@ -93,12 +93,36 @@
     white-space:nowrap;
     pointer-events:none;
 }
+/* Large invisible hit area; only a small centered dot is painted, so the
+   handles never cover the shot's content. */
 .editHandle{
     position:absolute;
+    background:transparent;
+    box-sizing:border-box;
+    pointer-events:auto;
+    touch-action:none;
+}
+.editHandle::after{
+    content:"";
+    position:absolute;
+    inset:30%;
     background:#7cc4ff;
     border:1.5px solid #0b3d5c;
     border-radius:2px;
     box-sizing:border-box;
-    pointer-events:auto;
-    touch-action:none;
+}
+/* Crowd shot: gentle idle sway on the wrapper <g>; the beat pulse itself is
+   applied via Web Animations API on inner groups (no React re-render). */
+.crowdIdle{
+    animation-name:crowdSway;
+    animation-timing-function:ease-in-out;
+    animation-iteration-count:infinite;
+    animation-direction:alternate;
+    transform-box:fill-box;
+    transform-origin:50% 100%;
+    will-change:transform;
+}
+@keyframes crowdSway{
+    from{transform:rotate(-2deg);}
+    to{transform:rotate(2deg);}
 }

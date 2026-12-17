@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { mediaApi, flatLayer } from "../../../shared/media";
+import { useBeatTempo } from "../mediaout/beatBus";
 import styles from "./MediaLayout.module.css";
 
 const FONT_FAMILIES = [
@@ -38,11 +39,37 @@ function storePresets(presets) {
   }
 }
 
+// Collapsed-state for property sections, shared across all Section instances
+// and persisted — a single module-level map so toggles don't clobber each
+// other when several sections write back their own snapshot.
+const SECTIONS_KEY = "fp-shotprops-sections";
+const sectionOpen = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(SECTIONS_KEY)) || {};
+  } catch {
+    return {};
+  }
+})();
+
 function Section({ title, children }) {
+  const [open, setOpen] = useState(() => sectionOpen[title] !== false);
+  const toggle = () => {
+    const next = !open;
+    sectionOpen[title] = next;
+    setOpen(next);
+    try {
+      localStorage.setItem(SECTIONS_KEY, JSON.stringify(sectionOpen));
+    } catch {
+      /* storage blocked */
+    }
+  };
   return (
     <div className={styles.propSection}>
-      <div className={styles.propSectionTitle}>{title}</div>
-      {children}
+      <button type="button" className={styles.propSectionHead} onClick={toggle}>
+        <span className={styles.propSectionTitle}>{title}</span>
+        <span className={styles.propSectionChevron}>{open ? "▾" : "▸"}</span>
+      </button>
+      {open && <div className={styles.propSectionBody}>{children}</div>}
     </div>
   );
 }
@@ -51,7 +78,7 @@ function Row({ label, children }) {
   return (
     <label className={styles.propRow}>
       <span>{label}</span>
-      {children}
+      <div className={styles.propControls}>{children}</div>
     </label>
   );
 }
@@ -106,8 +133,23 @@ const LOOK_DEFAULTS = {
   cropRight: 0,
   cropBottom: 0,
   cropLeft: 0,
+  blur: 0,
+  sharpen: 0,
+  rotate: 0,
+  flipH: false,
+  flipV: false,
+  radius: 0,
+  vignette: 0,
+  shadow: false,
+  shadowBlur: 16,
+  shadowDX: 0,
+  shadowDY: 8,
+  shadowColor: "rgba(0,0,0,0.6)",
+  borderWidth: 0,
+  borderColor: "",
+  chromaKey: null,
 };
-const LOOK_TYPES = new Set(["image", "video", "camera"]);
+const LOOK_TYPES = new Set(["image", "video", "camera", "crowd", "ppt"]);
 
 const fmt = (s) => {
   if (!Number.isFinite(s)) return "0:00";
@@ -116,15 +158,17 @@ const fmt = (s) => {
   return `${m}:${String(sec).padStart(2, "0")}`;
 };
 
-function Transport({ shot, onPatch }) {
+function Transport({ shot, onPatch, canPlay = true }) {
   const pb = shot.playback || {};
   const dur = pb.duration || 0;
   const max = dur > 0 ? dur : 100;
   return (
     <div className={styles.transport}>
-      <button className={styles.btn} onClick={() => onPatch({ playback: { playing: !pb.playing } })}>
-        {pb.playing ? "❚❚" : "▶"}
-      </button>
+      {canPlay && (
+        <button className={styles.btn} onClick={() => onPatch({ playback: { playing: !pb.playing } })}>
+          {pb.playing ? "❚❚" : "▶"}
+        </button>
+      )}
       <input
         type="range"
         min={0}
@@ -143,6 +187,19 @@ function Transport({ shot, onPatch }) {
           onChange={(e) => onPatch({ playback: { loop: e.target.checked } })}
         />
         loop
+      </label>
+      <label className={styles.chk} title="Playback speed">
+        Speed
+        <select
+          value={shot.playbackRate ?? 1}
+          onChange={(e) => onPatch({ playbackRate: Number(e.target.value) })}
+        >
+          {[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => (
+            <option key={r} value={r}>
+              {r}×
+            </option>
+          ))}
+        </select>
       </label>
       <label className={styles.chk}>
         Vol
@@ -219,16 +276,75 @@ function DeviceSelect({ kind, value, onChange }) {
   );
 }
 
-const GEO_TYPES = new Set(["image", "video", "text", "camera"]);
+const GEO_TYPES = new Set(["image", "video", "text", "camera", "crowd", "ppt"]);
+
+/** Slide navigation for ppt shots — count comes from the main process. */
+function PptSlideNav({ shot, onPatch }) {
+  const path = shot.media?.path;
+  const [info, setInfo] = useState({ path: null, count: 0 });
+  useEffect(() => {
+    if (!path) return;
+    let dead = false;
+    mediaApi()
+      ?.pptSlides?.(path)
+      .then((n) => {
+        if (!dead) setInfo({ path, count: n || 0 });
+      })
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [path]);
+  const count = info.path === path ? info.count : 0;
+  const idx = shot.slideIndex ?? 0;
+  const last = Math.max(0, count - 1);
+  return (
+    <Section title="Slides">
+      <Row label="Slide">
+        <button
+          className={styles.btn}
+          disabled={idx <= 0}
+          onClick={() => onPatch({ slideIndex: Math.max(0, idx - 1) })}
+        >
+          ‹ Prev
+        </button>
+        <span className={styles.mono}>{count ? `${idx + 1} / ${count}` : `${idx + 1}`}</span>
+        <button
+          className={styles.btn}
+          disabled={count > 0 && idx >= last}
+          onClick={() => onPatch({ slideIndex: idx + 1 })}
+        >
+          Next ›
+        </button>
+      </Row>
+      {count > 1 && (
+        <SliderRow
+          label="Jump to"
+          value={Math.min(idx, last)}
+          min={0}
+          max={last}
+          step={1}
+          onChange={(v) => onPatch({ slideIndex: v })}
+        />
+      )}
+      {!count && path && (
+        <div className={styles.hint}>Counting slides… (only .pptx/.pptm supported)</div>
+      )}
+    </Section>
+  );
+}
 
 /**
  * Inline properties form for ONE shot — rendered inside the layer card.
  * `shot` is the raw shot object (its own type + payload fields).
  * `layer` is the parent track (fallback geometry seed for legacy shots).
  */
-export default function ShotProps({ shot, layers, layer, onPatch }) {
+export default function ShotProps({ shot, layers, layer, onPatch, comp }) {
   const [presets, setPresets] = useState(loadPresets);
   const [presetName, setPresetName] = useState("");
+  // Crowd shots in auto beat mode show the tempo the detector hears on this
+  // composition's program bus.
+  const detectedBpm = useBeatTempo(shot?.type === "crowd" && shot?.beatSync === "auto" ? comp : null);
   if (!shot) return null;
   const type = shot.type;
   // Clock candidates: layers whose ACTIVE shot is audio/video
@@ -246,7 +362,7 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
   };
 
   const pickMedia = async () => {
-    const kind = type === "image" ? "image" : type === "video" ? "video" : "audio";
+    const kind = type === "image" ? "image" : type === "video" ? "video" : type === "ppt" ? "ppt" : "audio";
     const file = await mediaApi()?.pickFile(kind);
     if (file) {
       onPatch({
@@ -255,6 +371,11 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
         playback: { time: 0 },
       });
     }
+  };
+
+  const pickHands = async (slot) => {
+    const file = await mediaApi()?.pickFile("image");
+    if (file) onPatch({ [slot]: { path: file.path, name: file.name } });
   };
 
   const importLyrics = async () => {
@@ -316,7 +437,7 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
         </Row>
       </Section>
 
-      {(type === "image" || type === "video" || type === "audio") && (
+      {(type === "image" || type === "video" || type === "audio" || type === "ppt") && (
         <Section title="Media">
           <div className={styles.fileRow}>
             <span className={styles.fileName} title={shot.media?.path || ""}>
@@ -331,7 +452,7 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
               </button>
             )}
           </div>
-          {(type === "image" || type === "video") && (
+          {(type === "image" || type === "video" || type === "ppt") && (
             <Row label="Fit">
               <select value={shot.fit || "cover"} onChange={(e) => onPatch({ fit: e.target.value })}>
                 <option value="cover">Fill frame (crops edges)</option>
@@ -340,9 +461,13 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
               </select>
             </Row>
           )}
-          {(type === "video" || type === "audio") && <Transport shot={shot} onPatch={onPatch} />}
+          {(type === "video" || type === "audio") && (
+            <Transport shot={shot} onPatch={onPatch} canPlay={comp !== "preview"} />
+          )}
         </Section>
       )}
+
+      {type === "ppt" && <PptSlideNav shot={shot} onPatch={onPatch} />}
 
       {LOOK_TYPES.has(type) && (
         <>
@@ -462,6 +587,260 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
               Reset crop
             </button>
           </Section>
+
+          <Section title="Frame">
+            <SliderRow
+              label="Opacity"
+              value={shot.opacity ?? 1}
+              min={0}
+              max={1}
+              step={0.01}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ opacity: v })}
+            />
+            <SliderRow
+              label="Rotate"
+              value={shot.rotate ?? 0}
+              min={-180}
+              max={180}
+              step={1}
+              unit="°"
+              onChange={(v) => onPatch({ rotate: v })}
+            />
+            <div className={styles.propRow}>
+              <span>Flip</span>
+              <div className={styles.propControls}>
+                <label className={styles.chk}>
+                  <input
+                    type="checkbox"
+                    checked={!!shot.flipH}
+                    onChange={(e) => onPatch({ flipH: e.target.checked })}
+                  />
+                  Mirror H
+                </label>
+                <label className={styles.chk}>
+                  <input
+                    type="checkbox"
+                    checked={!!shot.flipV}
+                    onChange={(e) => onPatch({ flipV: e.target.checked })}
+                  />
+                  Mirror V
+                </label>
+              </div>
+            </div>
+            <SliderRow
+              label="Corner radius"
+              value={shot.radius ?? 0}
+              min={0}
+              max={50}
+              step={1}
+              unit="%"
+              onChange={(v) => onPatch({ radius: v })}
+            />
+            <SliderRow
+              label="Border"
+              value={shot.borderWidth ?? 0}
+              min={0}
+              max={20}
+              step={1}
+              unit="px"
+              onChange={(v) => onPatch({ borderWidth: v })}
+            />
+            {shot.borderWidth > 0 && (
+              <Row label="Border color">
+                <input
+                  type="color"
+                  value={shot.borderColor || "#ffffff"}
+                  onChange={(e) => onPatch({ borderColor: e.target.value })}
+                />
+              </Row>
+            )}
+            <SliderRow
+              label="Vignette"
+              value={shot.vignette ?? 0}
+              min={0}
+              max={1}
+              step={0.05}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ vignette: v })}
+            />
+            <div className={styles.hint}>
+              Frame controls are GPU-composited — cheap even on weak hardware.
+              Opacity multiplies the layer opacity.
+            </div>
+            <button
+              className={styles.btn}
+              onClick={() =>
+                onPatch({
+                  opacity: 1,
+                  rotate: 0,
+                  flipH: false,
+                  flipV: false,
+                  radius: 0,
+                  borderWidth: 0,
+                  borderColor: "",
+                  vignette: 0,
+                })
+              }
+            >
+              Reset frame
+            </button>
+          </Section>
+
+          <Section title="Effects">
+            <SliderRow
+              label="Blur"
+              value={shot.blur ?? 0}
+              min={0}
+              max={24}
+              step={0.5}
+              unit="px"
+              onChange={(v) => onPatch({ blur: v })}
+            />
+            {type !== "crowd" && (
+            <SliderRow
+              label="Sharpen"
+              value={shot.sharpen ?? 0}
+              min={0}
+              max={1}
+              step={0.01}
+              unit="%"
+              factor={100}
+              onChange={(v) => onPatch({ sharpen: v })}
+            />
+            )}
+            <Row label="Drop shadow">
+              <input
+                type="checkbox"
+                checked={!!shot.shadow}
+                onChange={(e) => onPatch({ shadow: e.target.checked })}
+              />
+            </Row>
+            {shot.shadow && (
+              <>
+                <SliderRow
+                  label="  Blur"
+                  value={shot.shadowBlur ?? 16}
+                  min={0}
+                  max={64}
+                  step={1}
+                  unit="px"
+                  onChange={(v) => onPatch({ shadowBlur: v })}
+                />
+                <SliderRow
+                  label="  Offset X"
+                  value={shot.shadowDX ?? 0}
+                  min={-200}
+                  max={200}
+                  step={1}
+                  unit="px"
+                  onChange={(v) => onPatch({ shadowDX: v })}
+                />
+                <SliderRow
+                  label="  Offset Y"
+                  value={shot.shadowDY ?? 8}
+                  min={-200}
+                  max={200}
+                  step={1}
+                  unit="px"
+                  onChange={(v) => onPatch({ shadowDY: v })}
+                />
+                <Row label="  Color">
+                  <input
+                    type="color"
+                    value={shot.shadowColor || "rgba(0,0,0,0.6)"}
+                    onChange={(e) => onPatch({ shadowColor: e.target.value })}
+                  />
+                </Row>
+              </>
+            )}
+            <div className={styles.hint}>
+              Blur and shadow run on the GPU (CSS). Sharpen runs in the WebGL
+              shader — it switches the shot to the GPU render path while active.
+            </div>
+            <button
+              className={styles.btn}
+              onClick={() =>
+                onPatch({ blur: 0, sharpen: 0, shadow: false })
+              }
+            >
+              Reset effects
+            </button>
+          </Section>
+
+          {type !== "crowd" && (
+          <Section title="Chroma key">
+            <Row label="Enable">
+              <input
+                type="checkbox"
+                checked={!!shot.chromaKey?.enabled}
+                onChange={(e) =>
+                  onPatch({
+                    chromaKey: e.target.checked
+                      ? { enabled: true, color: "#00ff00", tolerance: 0.4, softness: 0.08, spill: 0.7 }
+                      : null,
+                  })
+                }
+              />
+            </Row>
+            {shot.chromaKey?.enabled && (
+              <>
+                <Row label="Key color">
+                  <input
+                    type="color"
+                    value={shot.chromaKey.color || "#00ff00"}
+                    onChange={(e) =>
+                      onPatch({ chromaKey: { ...shot.chromaKey, color: e.target.value } })
+                    }
+                  />
+                </Row>
+                <SliderRow
+                  label="Tolerance"
+                  value={shot.chromaKey.tolerance ?? 0.4}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  unit="%"
+                  factor={100}
+                  onChange={(v) =>
+                    onPatch({ chromaKey: { ...shot.chromaKey, tolerance: v } })
+                  }
+                />
+                <SliderRow
+                  label="Edge softness"
+                  value={shot.chromaKey.softness ?? 0.08}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  unit="%"
+                  factor={100}
+                  onChange={(v) =>
+                    onPatch({ chromaKey: { ...shot.chromaKey, softness: v } })
+                  }
+                />
+                <SliderRow
+                  label="Spill suppression"
+                  value={shot.chromaKey.spill ?? 0.7}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  unit="%"
+                  factor={100}
+                  onChange={(v) =>
+                    onPatch({ chromaKey: { ...shot.chromaKey, spill: v } })
+                  }
+                />
+                <div className={styles.hint}>
+                  WebGL keying runs only while enabled (~30fps, one pass). If
+                  the stage stutters on very weak GPUs, disable it — all other
+                  effects stay GPU-composited.
+                </div>
+              </>
+            )}
+          </Section>
+          )}
         </>
       )}
 
@@ -733,10 +1112,21 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
               <label className={styles.chk} title="Wrap long lines inside the box">
                 <input type="checkbox" checked={shot.wrap !== false} onChange={(e) => onPatch({ wrap: e.target.checked })} /> Wrap
               </label>
-              <label className={styles.chk} title="Shrink the font until the text fits the layer box">
-                <input type="checkbox" checked={!!shot.autoFit} onChange={(e) => onPatch({ autoFit: e.target.checked })} /> Auto-fit
-              </label>
             </div>
+            <Row label="Fit">
+              <select
+                value={shot.autoFit === "fill" ? "fill" : shot.autoFit ? "shrink" : "off"}
+                onChange={(e) =>
+                  onPatch({
+                    autoFit: e.target.value === "off" ? false : e.target.value === "fill" ? "fill" : true,
+                  })
+                }
+              >
+                <option value="off">Off</option>
+                <option value="shrink">Shrink to fit</option>
+                <option value="fill">Fill box</option>
+              </select>
+            </Row>
             {shot.outline && (
               <>
                 <SliderRow
@@ -858,6 +1248,102 @@ export default function ShotProps({ shot, layers, layer, onPatch }) {
           </Row>
           <div className={styles.hint}>
             Mic audio plays only on LIVE (through the program bus). Captured in the control window.
+          </div>
+        </Section>
+      )}
+
+      {type === "crowd" && (
+        <Section title="Clapping hands">
+          <Row label="Clap timing">
+            <select
+              value={shot.beatSync === "auto" ? "auto" : "manual"}
+              onChange={(e) => onPatch({ beatSync: e.target.value })}
+            >
+              <option value="manual">Fixed claps per second</option>
+              <option value="auto">Follow the music</option>
+            </select>
+          </Row>
+          <Row label="Auto background">
+            <input
+              type="checkbox"
+              checked={shot.autoBg !== false}
+              onChange={(e) => onPatch({ autoBg: e.target.checked })}
+            />
+            <span className={styles.mono}>dim behind lyrics</span>
+          </Row>
+          {shot.beatSync === "auto" ? (
+            <div className={styles.hint}>
+              Claps on the detected beat of the music playing in this
+              composition (preview or live)
+              {detectedBpm > 0 ? ` — detected ~${detectedBpm} BPM` : ""}.
+            </div>
+          ) : (
+            <>
+              <SliderRow
+                label="Claps per second"
+                value={shot.clapsPerSec ?? 2}
+                min={0.5}
+                max={5}
+                step={0.1}
+                unit="/s"
+                onChange={(v) => onPatch({ clapsPerSec: v })}
+              />
+              <div className={styles.hint}>
+                Steady clap rate like a crowd keeping time — 2/sec feels
+                natural, 3/sec is lively. Runs on its own, no music needed.
+              </div>
+            </>
+          )}
+          <Row label="Open hands">
+            <span className={styles.fileName} title={shot.handsOpen?.path || "Bundled artwork"}>
+              {shot.handsOpen?.name || "Default"}
+            </span>
+            <button className={styles.btn} onClick={() => pickHands("handsOpen")}>
+              Choose…
+            </button>
+            {shot.handsOpen && (
+              <button className={styles.btn} onClick={() => onPatch({ handsOpen: null })}>
+                Reset
+              </button>
+            )}
+          </Row>
+          <Row label="Clap hands">
+            <span className={styles.fileName} title={shot.handsClap?.path || "Bundled artwork"}>
+              {shot.handsClap?.name || "Default"}
+            </span>
+            <button className={styles.btn} onClick={() => pickHands("handsClap")}>
+              Choose…
+            </button>
+            {shot.handsClap && (
+              <button className={styles.btn} onClick={() => onPatch({ handsClap: null })}>
+                Reset
+              </button>
+            )}
+          </Row>
+          <div className={styles.hint}>
+            Swap in your own transparent PNGs for a realistic look — e.g. one
+            image of hands raised, one of hands clapping.
+          </div>
+          <Row label="Background">
+            <input
+              type="color"
+              value={shot.bgFrom || "#2b4574"}
+              onChange={(e) => onPatch({ bgFrom: e.target.value })}
+              title="Top color"
+            />
+            <span className={styles.mono}>→</span>
+            <input
+              type="color"
+              value={shot.bgTo || "#0a0d1a"}
+              onChange={(e) => onPatch({ bgTo: e.target.value })}
+              title="Bottom color"
+            />
+          </Row>
+          <div className={styles.hint}>
+            No lyrics on screen: the hands are the hero, clapping on the beat.
+            Lyrics on screen: they dim into a background wash automatically
+            (turn off &quot;Auto background&quot; to stay prominent). You can
+            also park the shot on a layer below your text shot as a backdrop.
           </div>
         </Section>
       )}

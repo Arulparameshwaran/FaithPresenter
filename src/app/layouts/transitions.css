@@ -30,6 +30,15 @@
     animation:trWipeDownIn var(--tr-dur,600ms) ease-out both;
 }
 
+/* Outgoing stack fades out under EVERY incoming transition — old content
+   leaves gracefully instead of popping when the new shot covers it. */
+.tr-fade-out{
+    animation:trFadeOut var(--tr-dur,600ms) ease-in both;
+}
+@keyframes trFadeOut{
+    from{opacity:1;}
+    to{opacity:0;}
+}
 @keyframes trFadeIn{
     from{opacity:0;}
     to{opacity:1;}

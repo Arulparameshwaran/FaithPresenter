@@ -47,3 +47,41 @@ select option{
     background:var(--color-surface-2);
     color:var(--color-text);
 }
+
+/* Text selection follows the accent */
+::selection{
+    background:var(--color-accent-soft);
+    color:var(--color-text);
+}
+
+/* Shared entrance animations — fast, subtle, GPU-friendly */
+@keyframes fp-panel-in{
+    from{opacity:0;transform:translateX(14px);}
+    to{opacity:1;transform:translateX(0);}
+}
+@keyframes fp-drop-in{
+    from{opacity:0;transform:translateY(-4px);}
+    to{opacity:1;transform:translateY(0);}
+}
+@keyframes fp-fade-in{
+    from{opacity:0;}
+    to{opacity:1;}
+}
+@keyframes fp-pop-in{
+    from{opacity:0;transform:translateY(6px) scale(0.98);}
+    to{opacity:1;transform:translateY(0) scale(1);}
+}
+.fp-anim-panel{animation:fp-panel-in var(--transition-base) both;}
+.fp-anim-drop{animation:fp-drop-in var(--transition-fast) both;}
+.fp-anim-fade{animation:fp-fade-in var(--transition-base) both;}
+.fp-anim-pop{animation:fp-pop-in var(--transition-base) both;}
+
+/* Respect reduced-motion preferences app-wide */
+@media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{
+        animation-duration:0.01ms !important;
+        animation-iteration-count:1 !important;
+        transition-duration:0.01ms !important;
+        scroll-behavior:auto !important;
+    }
+}

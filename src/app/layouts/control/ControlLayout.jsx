@@ -48,6 +48,20 @@ export default function ControlLayout(){
         });
     };
 
+    // Restore the persisted always-on-top preference (Settings → General).
+    // Only enforced once the user has explicitly toggled it.
+    useEffect(() => {
+        let want = null;
+        try { want = localStorage.getItem("fp-alwaysOnTop"); } catch { /* storage blocked */ }
+        if (want == null || !window.appApi?.isAlwaysOnTop) return;
+        const desired = want === "1";
+        window.appApi.isAlwaysOnTop()
+            .then((on) => {
+                if (!!on !== desired) window.appApi.toggleAlwaysOnTop?.();
+            })
+            .catch(() => {});
+    }, []);
+
     // Global keys (ignored while typing in fields). Bindings come from the
     // rebindable hotkey map (media HotkeyEditor → ⌨ Keys):
     //   programToggle — verses ↔ lyrics ON AIR only (workspace unchanged)

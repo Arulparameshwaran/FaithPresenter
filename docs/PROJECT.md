@@ -121,9 +121,13 @@ MediaLayout              grid: MediaToolbar / stage row / LayerList deck
 ```
 MediaStage               1920×1080 stage scaled to fit; take transitions
 ├─ StageLayer            one layer: geometry box, lookFilter()/lookClip()/
-│                        lookStyle() color grade + crop, MediaVisual
-│                        (img/video), TextVisual (plain/LRC/scroll/ticker),
-│                        CameraLayer, audio/mic layers
+│                        lookStyle() color grade + crop + frame FX
+│                        (blur/rotate/flip/radius/vignette), shot×track
+│                        opacity, MediaVisual (img/video), TextVisual
+│                        (plain/LRC/scroll/ticker), CameraLayer,
+│                        audio/mic layers
+├─ KeyedMedia            opt-in WebGL chroma keyer (image/video/camera);
+│                        mounts only when shot.chromaKey.enabled, ~30fps
 ├─ useMediaSync          drift-corrects media elements to engine clock
 └─ textUtils             parseLrc, cueIndexAt, outlineShadow, textFontStack
 ```

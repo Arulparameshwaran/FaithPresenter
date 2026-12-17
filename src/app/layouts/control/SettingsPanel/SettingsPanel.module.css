@@ -9,7 +9,8 @@
     box-shadow:var(--shadow-lg);
     overflow-y:auto;
     padding:var(--spacing-md);
-    z-index:110;
+    z-index:var(--z-panel);
+    animation:fp-panel-in var(--transition-base) both;
     display:flex;
     flex-direction:column;
     gap:var(--spacing-md);
@@ -44,6 +45,33 @@
 .close:hover{
     color:var(--color-text);
     border-color:var(--color-border-strong);
+}
+.tabs{
+    display:flex;
+    gap:4px;
+    padding:3px;
+    background:var(--color-background);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-md);
+}
+.tab{
+    flex:1;
+    padding:6px 10px;
+    background:none;
+    border:none;
+    border-radius:calc(var(--radius-md) - 3px);
+    color:var(--color-text-secondary);
+    font-size:0.82rem;
+    font-weight:600;
+    cursor:pointer;
+}
+.tab:hover{
+    color:var(--color-text);
+}
+.tabActive{
+    background:var(--color-surface);
+    color:var(--color-text);
+    box-shadow:var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.3));
 }
 .section{
     display:flex;

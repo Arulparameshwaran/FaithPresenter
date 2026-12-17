@@ -1,26 +1,128 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMediaState, mediaApi } from "../../../shared/media";
 import MediaStage from "../mediaout/MediaStage";
 import LevelMeter from "./LevelMeter";
-import MediaToolbar from "./MediaToolbar";
+import { TransitionControls, LiveDock } from "./MonitorDock";
 import LayerList from "./LayerList";
 import ShotProps from "./ShotProps";
+import SongsPanel from "./SongsPanel";
 import HotkeyEditor from "./HotkeyEditor";
 import { actionForCode, useHotkeys } from "./hotkeys";
 import styles from "./MediaLayout.module.css";
 
-function Monitor({ label, onAir, editing, onSelect, children }) {
+const fmtTime = (s) => {
+  if (!Number.isFinite(s)) return "0:00";
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${String(sec).padStart(2, "0")}`;
+};
+
+const PROPS_W_KEY = "fp-props-width";
+const PROPS_W_MIN = 220;
+const PROPS_W_MAX = 560;
+const MON_RATIO_KEY = "fp-monitor-ratio";
+const MON_MIN_W = 200; // px — each monitor keeps at least this much width
+
+function loadPropsWidth() {
+  try {
+    const v = Number(localStorage.getItem(PROPS_W_KEY));
+    return Number.isFinite(v) && v > 0 ? v : 320;
+  } catch {
+    return 320;
+  }
+}
+
+function loadMonitorRatio() {
+  try {
+    const v = Number(localStorage.getItem(MON_RATIO_KEY));
+    return Number.isFinite(v) && v > 0 && v < 1 ? v : 0.5;
+  } catch {
+    return 0.5;
+  }
+}
+
+const isMediaShot = (s) =>
+  s && (s.type === "video" || s.type === "audio") && s.media?.path;
+
+/**
+ * Transport strip under the PREVIEW monitor: scrub position, time and loop
+ * for the selected media shot — or the topmost media shot when nothing is
+ * selected. Preview is scrub-only: it never plays (only LIVE does), so
+ * there is no play button — scrubbing sets the position that a later Take
+ * carries to live. Patches always target the "preview" composition.
+ */
+function PreviewTransport({ state, selShot, onPatch }) {
+  const layers = state?.preview?.layers || [];
+  let layer = null;
+  let shot = null;
+  if (selShot?.layerId) {
+    const l = layers.find((x) => x.id === selShot.layerId);
+    const s =
+      l?.shots?.find((x) => x.id === selShot.shotId) ||
+      l?.shots?.find((x) => x.id === l.activeShot);
+    if (isMediaShot(s)) {
+      layer = l;
+      shot = s;
+    }
+  }
+  if (!shot) {
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i];
+      const s = l.shots?.find((x) => x.id === l.activeShot) || l.shots?.[0];
+      if (isMediaShot(s)) {
+        layer = l;
+        shot = s;
+        break;
+      }
+    }
+  }
+  if (!shot) return null;
+
+  const pb = shot.playback || {};
+  const dur = pb.duration || 0;
+  const max = dur > 0 ? dur : 100;
+  const patch = (p) => onPatch(layer.id, shot.id, p);
+  // Rendered inside the preview monitor's .monitorBar footer — the parent
+  // bar owns the click-stop so monitor select doesn't fire.
+  return (
+    <div className={styles.transport}>
+        <span className={styles.time} title={`${shot.name || "Media"} — preview position (scrub only)`}>
+          {fmtTime(pb.time)} / {fmtTime(dur)}
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={max}
+          step={0.1}
+          value={Math.min(pb.time || 0, max)}
+          title="Preview position — takes to live on Take"
+          onChange={(e) => patch({ playback: { time: Number(e.target.value) } })}
+        />
+        <label className={styles.chk} title="Loop preview playback">
+          <input
+            type="checkbox"
+            checked={!!pb.loop}
+            onChange={(e) => patch({ playback: { loop: e.target.checked } })}
+          />
+          loop
+        </label>
+    </div>
+  );
+}
+
+function Monitor({ label, tone, onAir, editing, onSelect, footer, children }) {
   return (
     <div
-      className={`${styles.monitor} ${editing ? styles.monitorActive : ""}`}
+      className={`${styles.monitor} ${styles[`monitor_${tone}`]} ${editing ? styles.monitorActive : ""}`}
       onClick={onSelect}
       title="Click to edit this composition"
     >
       <div className={styles.monitorLabel}>
-        {label}
+        <span className={styles.monitorTag} data-tone={tone}>{label}</span>
         {onAir && <span className={styles.onAir}>ON AIR</span>}
       </div>
       <div className={styles.screen}>{children}</div>
+      {footer}
     </div>
   );
 }
@@ -29,6 +131,7 @@ export default function MediaLayout({ embedded = false }) {
   const state = useMediaState();
   const [editing, setEditing] = useState("preview"); // which composition the panels edit
   const [selShot, setSelShot] = useState(null); // { layerId, shotId }
+  const [paneTab, setPaneTab] = useState("props"); // props | songs — left column tabs
   const api = mediaApi();
 
   const comp = state?.[editing];
@@ -38,6 +141,7 @@ export default function MediaLayout({ embedded = false }) {
   const selShotObj = selShot
     ? selLayer?.shots?.find((s) => s.id === (selShot.shotId || selLayer.activeShot))
     : null;
+
 
   // Bottom "+ Add layer" — new track lands at the bottom of the stack and is
   // numbered by its position from the top, matching the band badges.
@@ -49,7 +153,7 @@ export default function MediaLayout({ embedded = false }) {
 
   const addShot = async (layerId, type) => {
     if (!api) return;
-    if (type === "image" || type === "video" || type === "audio") {
+    if (type === "image" || type === "video" || type === "audio" || type === "ppt") {
       const file = await api.pickFile(type);
       if (!file) return;
       const shotId = await api.addShot(editing, layerId, {
@@ -59,13 +163,131 @@ export default function MediaLayout({ embedded = false }) {
       setSelShot({ layerId, shotId });
       return;
     }
-    const shotId = await api.addShot(editing, layerId, { type });
+    // Text shots behave like song lyrics: full-stage box, centered, and
+    // "fill" auto-fit so the box edges scale the text itself.
+    const shotId = await api.addShot(
+      editing,
+      layerId,
+      type === "text"
+        ? {
+            type,
+            fontSize: 100, // fill-mode reference: 100 = exactly fit the box
+            autoFit: "fill",
+            align: "center",
+            valign: "middle",
+            geom: { x: 0, y: 0, w: 100, h: 100 },
+          }
+        : { type }
+    );
     setSelShot({ layerId, shotId });
   };
 
   const take = () => api?.take();
+
+  // Songs → stage: sections become text shots (one shot per section) on a
+  // dedicated "Songs" layer in PREVIEW, so Take advances section-by-section
+  // like any other deck. section === null sends every section.
+  const sendSongToPreview = async (song, section = null) => {
+    if (!api?.addShot) return;
+    let layerId = state?.preview?.layers?.find(
+      (l) => (l.name || "").toLowerCase() === "songs"
+    )?.id;
+    if (!layerId) {
+      const { layerId: nid } = await api.addEmptyLayer("preview", "Songs");
+      layerId = nid;
+    }
+    const targets = section ? [section] : song.sections || [];
+    let lastShotId = null;
+    for (const s of targets) {
+      // No `title` — the song name must not render on screen; only the
+      // lyrics. The shot covers the whole stage: text sits directly on the
+      // panel with no box bounds, and "fill" auto-fit scales the lyrics to
+      // the screen — dragging the (full-screen) box edges still resizes text.
+      lastShotId = await api.addShot("preview", layerId, {
+        type: "text",
+        name: `${song.title} — ${s.label}`,
+        text: s.lines.join("\n"),
+        fontSize: 100,
+        autoFit: "fill",
+        align: "center",
+        valign: "middle",
+        geom: { x: 0, y: 0, w: 100, h: 100 },
+      });
+    }
+    if (lastShotId) {
+      api.selectShot("preview", layerId, lastShotId);
+      setEditing("preview");
+      setSelShot({ layerId, shotId: lastShotId });
+      setPaneTab("props");
+    }
+  };
   const [keysOpen, setKeysOpen] = useState(false);
   const hotkeys = useHotkeys();
+
+  // The hotkey editor is launched from the app menu (View → Rebind…)
+  // via this window event — the standalone media window has no menu, so
+  // it simply never fires there.
+  useEffect(() => {
+    const open = () => setKeysOpen(true);
+    window.addEventListener("fp:open-keys", open);
+    return () => window.removeEventListener("fp:open-keys", open);
+  }, []);
+  const [propsW, setPropsW] = useState(loadPropsWidth);
+  const [monRatio, setMonRatio] = useState(loadMonitorRatio);
+  const previewWrapRef = useRef(null);
+  const liveWrapRef = useRef(null);
+
+  // Drag-resize the PREVIEW|LIVE split; ratio persists across restarts.
+  const onMonResizeDown = (e) => {
+    e.preventDefault();
+    const pw = previewWrapRef.current;
+    const lw = liveWrapRef.current;
+    if (!pw || !lw) return;
+    const left = pw.getBoundingClientRect().left;
+    const total = lw.getBoundingClientRect().right - left;
+    if (total <= MON_MIN_W * 2) return;
+    const move = (ev) => {
+      const w = Math.max(MON_MIN_W, Math.min(total - MON_MIN_W, ev.clientX - left));
+      setMonRatio(w / total);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setMonRatio((r) => {
+        try {
+          localStorage.setItem(MON_RATIO_KEY, String(+r.toFixed(4)));
+        } catch {
+          /* storage blocked */
+        }
+        return r;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  // Drag-resize the Shot properties column; width persists across restarts.
+  const onPropsResizeDown = (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = propsW;
+    const move = (ev) =>
+      setPropsW(Math.max(PROPS_W_MIN, Math.min(PROPS_W_MAX, startW + ev.clientX - startX)));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setPropsW((w) => {
+        try {
+          localStorage.setItem(PROPS_W_KEY, String(Math.round(w)));
+        } catch {
+          /* storage blocked */
+        }
+        return w;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
 
   // Rebindable hotkeys (see hotkeys.js / HotkeyEditor) + arrow-key nudge.
   // Everything is ignored while typing in fields.
@@ -77,12 +299,39 @@ export default function MediaLayout({ embedded = false }) {
       const action = !e.repeat ? actionForCode(hotkeys, e.code) : null;
       if (action) {
         e.preventDefault();
+        // A focused <button> would also fire its click on Space key-up —
+        // blur it so hotkeys never double-trigger a control.
+        if (e.target instanceof HTMLButtonElement) e.target.blur();
         const layer = layers.find((l) => l.id === selShot?.layerId) || null;
         const shotId = selShot?.shotId || layer?.activeShot || null;
         switch (action) {
-          case "take":
-            api?.take();
+          case "take": {
+            const shot = shotId ? layer?.shots?.find((s) => s.id === shotId) : null;
+            const isMediaShot =
+              shot &&
+              (shot.type === "video" || shot.type === "audio") &&
+              shot.media?.path;
+            if (!isMediaShot) {
+              api?.take();
+              break;
+            }
+            if (editing === "live") {
+              // Space while editing LIVE on a media shot = transport:
+              // pause/resume playback (never takes — you're on live).
+              api?.updateShot("live", layer.id, shot.id, {
+                playback: { playing: !shot.playback?.playing },
+              });
+            } else {
+              // Preview: Space always TAKES. Media shots resume playing
+              // on live after the take; pausing live first would make the
+              // first press look like it did nothing.
+              api?.take();
+              api?.updateShot("live", layer.id, shot.id, {
+                playback: { playing: true },
+              });
+            }
             break;
+          }
           case "duplicateShot":
             if (layer && shotId) api?.duplicateShot(editing, layer.id, shotId);
             break;
@@ -128,7 +377,7 @@ export default function MediaLayout({ embedded = false }) {
       // realigns that shot independently of the layer track and sibling shots.
       const shot = layer.shots?.find((s) => s.id === layer.activeShot) || layer.shots?.[0];
       const shotType = shot?.type || layer.type;
-      if (shot && ["image", "video", "text", "camera"].includes(shotType)) {
+      if (shot && ["image", "video", "text", "camera", "crowd", "ppt"].includes(shotType)) {
         const g = shot.geom || layer;
         api.updateShot(editing, layer.id, shot.id, {
           geom: {
@@ -151,25 +400,36 @@ export default function MediaLayout({ embedded = false }) {
       className={styles.layout}
       style={embedded ? { height: "100%", width: "100%", minHeight: 0 } : undefined}
     >
-      <MediaToolbar
-        state={state}
-        editing={editing}
-        onEditing={setEditing}
-        onTake={take}
-        onOpenKeys={() => setKeysOpen(true)}
-        hotkeys={hotkeys}
-      />
       <HotkeyEditor open={keysOpen} onClose={() => setKeysOpen(false)} />
 
       <div className={styles.stageRow}>
-        <aside className={styles.propsCol}>
-          <div className={styles.paneTitle}>Shot properties</div>
+        <aside className={styles.propsCol} style={{ width: propsW }}>
+          <div className={styles.paneHead}>
+            <div className={styles.paneTitle}>{paneTab === "songs" ? "Songs" : "Shot properties"}</div>
+            <div className={styles.paneTabs}>
+              <button
+                className={`${styles.paneTab} ${paneTab === "props" ? styles.paneTabActive : ""}`}
+                onClick={() => setPaneTab("props")}
+              >
+                Props
+              </button>
+              <button
+                className={`${styles.paneTab} ${paneTab === "songs" ? styles.paneTabActive : ""}`}
+                onClick={() => setPaneTab("songs")}
+              >
+                Songs
+              </button>
+            </div>
+          </div>
           <div className={styles.propsBody}>
-            {selShotObj ? (
+            {paneTab === "songs" ? (
+              <SongsPanel onSendToStage={sendSongToPreview} />
+            ) : selShotObj ? (
               <ShotProps
                 shot={selShotObj}
                 layers={layers}
                 layer={selLayer}
+                comp={editing}
                 onPatch={(p) => api?.updateShot(editing, selLayer.id, selShotObj.id, p)}
               />
             ) : (
@@ -182,20 +442,46 @@ export default function MediaLayout({ embedded = false }) {
           </div>
         </aside>
 
+        <div
+          className={styles.colResize}
+          style={{ left: `calc(var(--spacing-md) + ${propsW}px - 4px)` }}
+          onPointerDown={onPropsResizeDown}
+          title="Drag to resize"
+        />
+
         <div className={styles.vizStrip}>
-          <div className={styles.vizLabel}>PREVIEW</div>
+          <div className={styles.vizLabel} data-tone="preview">PREVIEW</div>
           <LevelMeter scope="preview" />
         </div>
 
+        <div
+          ref={previewWrapRef}
+          className={styles.monitorWrap}
+          style={{ flexGrow: monRatio }}
+        >
         <Monitor
           label="PREVIEW"
+          tone="preview"
           editing={editing === "preview"}
           onSelect={() => setEditing("preview")}
+          footer={
+            <div className={styles.monitorBar} onClick={(e) => e.stopPropagation()}>
+              <PreviewTransport
+                state={state}
+                selShot={selShot}
+                onPatch={(layerId, shotId, p) =>
+                  api?.updateShot("preview", layerId, shotId, p)
+                }
+              />
+              <TransitionControls state={state} />
+            </div>
+          }
         >
           <MediaStage
             composition="preview"
             fit="fill"
             editable={editing === "preview"}
+            selectedShot={editing === "preview" ? selShot : null}
             onPatchGeom={(id, geom, shotId) =>
               shotId
                 ? api?.updateShot(editing, id, shotId, { geom })
@@ -207,16 +493,32 @@ export default function MediaLayout({ embedded = false }) {
             }}
           />
         </Monitor>
+        </div>
+
+        <div
+          className={styles.monResize}
+          onPointerDown={onMonResizeDown}
+          title="Drag to resize preview / live"
+        />
+
+        <div
+          ref={liveWrapRef}
+          className={styles.monitorWrap}
+          style={{ flexGrow: 1 - monRatio }}
+        >
         <Monitor
           label="LIVE"
+          tone="live"
           onAir={!!state?.programActive}
           editing={editing === "live"}
           onSelect={() => setEditing("live")}
+          footer={<LiveDock onTake={take} hotkeys={hotkeys} />}
         >
           <MediaStage
             composition="live"
             fit="fill"
             editable={editing === "live"}
+            selectedShot={editing === "live" ? selShot : null}
             onPatchGeom={(id, geom, shotId) =>
               shotId
                 ? api?.updateShot(editing, id, shotId, { geom })
@@ -228,9 +530,10 @@ export default function MediaLayout({ embedded = false }) {
             }}
           />
         </Monitor>
+        </div>
 
         <div className={styles.vizStrip}>
-          <div className={styles.vizLabel}>LIVE</div>
+          <div className={styles.vizLabel} data-tone="live">LIVE</div>
           <LevelMeter scope="live" />
         </div>
       </div>

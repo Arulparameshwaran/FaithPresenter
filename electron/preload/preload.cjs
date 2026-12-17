@@ -28,7 +28,9 @@ contextBridge.exposeInMainWorld("appApi", {
   minimize: () => ipcRenderer.send("app:minimize"),
   toggleFullscreen: () => ipcRenderer.send("app:toggleFullscreen"),
   toggleAlwaysOnTop: () => ipcRenderer.invoke("app:toggleAlwaysOnTop"),
+  isAlwaysOnTop: () => ipcRenderer.invoke("app:isAlwaysOnTop"),
   getVersion: () => ipcRenderer.invoke("app:getVersion"),
+  openExternal: (url) => ipcRenderer.invoke("app:openExternal", url),
 });
 
 contextBridge.exposeInMainWorld("bibleApi", {
@@ -37,6 +39,12 @@ contextBridge.exposeInMainWorld("bibleApi", {
   importBible: (payload) => ipcRenderer.invoke("bible:import", payload),
   getLocalIndex: (dir) => ipcRenderer.invoke("bible:localIndex", { dir }),
   getLocalBook: (dir, book) => ipcRenderer.invoke("bible:localChapter", { dir, book }),
+});
+
+contextBridge.exposeInMainWorld("songsApi", {
+  list: () => ipcRenderer.invoke("songs:list"),
+  save: (song) => ipcRenderer.invoke("songs:save", song),
+  delete: (id) => ipcRenderer.invoke("songs:delete", id),
 });
 
 contextBridge.exposeInMainWorld("mediaApi", {
@@ -66,8 +74,15 @@ contextBridge.exposeInMainWorld("mediaApi", {
   restoreCompositions: (payload) => ipcRenderer.invoke("media:restoreCompositions", payload),
   setTransition: (patch) => ipcRenderer.send("media:setTransition", patch),
   timeBatch: (updates) => ipcRenderer.send("media:timeBatch", updates),
+  sendBeats: (payload) => ipcRenderer.send("media:beats", payload),
+  onBeats: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("media:beats", listener);
+    return () => ipcRenderer.removeListener("media:beats", listener);
+  },
   pickFile: (kind) => ipcRenderer.invoke("media:pickFile", kind),
   pickText: () => ipcRenderer.invoke("media:pickText"),
+  pptSlides: (filePath) => ipcRenderer.invoke("media:pptSlides", filePath),
   openPreview: () => ipcRenderer.send("media:openPreview"),
   closePreview: () => ipcRenderer.send("media:closePreview"),
   openLive: () => ipcRenderer.send("media:openLive"),

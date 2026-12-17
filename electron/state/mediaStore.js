@@ -38,10 +38,14 @@ const GEOM_DEFAULTS = {
   text: { x: 8, y: 30, w: 84, h: 40 },
   audio: { x: 0, y: 0, w: 100, h: 100 },
   mic: { x: 0, y: 0, w: 100, h: 100 },
+  crowd: { x: 0, y: 0, w: 100, h: 100 },
+  ppt: { x: 0, y: 0, w: 100, h: 100 },
 };
 
-// OBS/Wirecast-style per-shot "look": color grade + crop + backdrop.
-// Rendered as CSS filter / clip-path / background in StageLayer.
+// OBS/Wirecast-style per-shot "look": color grade + crop + backdrop + frame
+// effects. Rendered as CSS filter / clip-path / transform / background in
+// StageLayer (all GPU-composited). chromaKey stays null until enabled — the
+// WebGL keyer only mounts then.
 const MEDIA_LOOK = {
   brightness: 1, // 0..2 multiplier
   contrast: 1, // 0..2
@@ -55,12 +59,27 @@ const MEDIA_LOOK = {
   cropRight: 0,
   cropBottom: 0,
   cropLeft: 0,
+  blur: 0, // px — CSS blur(), GPU-composited
+  sharpen: 0, // 0..1 — WebGL unsharp mask (mounts the shader path)
+  rotate: 0, // degrees -180..180
+  flipH: false, // mirror horizontally
+  flipV: false, // mirror vertically
+  radius: 0, // corner rounding % of the shot box
+  vignette: 0, // 0..1 edge darkening overlay
+  shadow: false, // drop-shadow (follows transparency — good for logos)
+  shadowBlur: 16, // px
+  shadowDX: 0, // px offset
+  shadowDY: 8, // px offset
+  shadowColor: "rgba(0,0,0,0.6)",
+  borderWidth: 0, // px frame on the 1920x1080 stage
+  borderColor: "",
+  chromaKey: null, // {enabled,color,tolerance,softness,spill} -> WebGL keyer
 };
 
 const SHOT_DEFAULTS = {
   image: { fit: "cover", media: null, ...MEDIA_LOOK },
-  video: { fit: "contain", media: null, ...MEDIA_LOOK },
-  audio: { media: null },
+  video: { fit: "contain", media: null, playbackRate: 1, ...MEDIA_LOOK },
+  audio: { media: null, playbackRate: 1 },
   camera: { fit: "cover", deviceId: null, facingMode: "user", ...MEDIA_LOOK },
   mic: {},
   text: {
@@ -93,6 +112,28 @@ const SHOT_DEFAULTS = {
     boxColor: "rgba(0,0,0,0.55)",
     lrcDimOpacity: 0.45, // prev/next LRC line dimming
   },
+  crowd: {
+    // One centered pair of hands clapping on the beat. handsOpen/handsClap
+    // are optional {path,name} image overrides (transparent PNG) for the
+    // two poses — null falls back to the bundled emoji artwork.
+    handsOpen: null,
+    handsClap: null,
+    bgFrom: "#2b4574", // stage gradient top
+    bgTo: "#0a0d1a", // stage gradient bottom
+    beatSync: "manual", // manual = fixed claps/sec | auto = follow detected music beats
+    clapsPerSec: 2, // fixed clap rate (beatSync "manual") — crowds keep ~2/sec
+    autoBg: true, // dim to a background wash while lyrics/text shots are on air
+    ...MEDIA_LOOK,
+  },
+  ppt: {
+    // PowerPoint deck (.pptx/.pptm) rendered slide-by-slide via @meshesha/pptxjs.
+    // slideIndex is 0-based; slideCount is reported back by the renderer once
+    // parsed so the control UI can show "n / total".
+    media: null, // {path,name}
+    slideIndex: 0,
+    slideCount: 0,
+    ...MEDIA_LOOK,
+  },
 };
 
 const LAYER_NAMES = {
@@ -102,10 +143,12 @@ const LAYER_NAMES = {
   audio: "Audio",
   camera: "Camera",
   mic: "Microphone",
+  crowd: "Crowd",
+  ppt: "Presentation",
 };
 
 /** Shot types that render a positioned box on the stage. */
-const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera"]);
+const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera", "crowd", "ppt"]);
 
 function splitInit(init) {
   const meta = {};
@@ -117,6 +160,7 @@ function splitInit(init) {
 }
 
 function makeShot(type, init = {}, fallbackName = "") {
+  const effType = init.type || type;
   const shot = {
     id: uid(),
     type,
@@ -128,7 +172,7 @@ function makeShot(type, init = {}, fallbackName = "") {
     ...init,
   };
   shot.playback = { ...freshPlayback(), ...(init.playback || {}) };
-  shot.type = init.type || type;
+  shot.type = effType;
   shot.name = shot.name || init.media?.name || fallbackName || "Shot 1";
   return shot;
 }
@@ -442,7 +486,9 @@ export class MediaStore {
     );
     for (const s of copy.shots) s.id = uid();
     copy.activeShot = copy.shots[activeIdx]?.id || copy.shots[0]?.id || null;
-    for (const s of copy.shots) s.playback = freshPlayback();
+    copy.shots.forEach((s, i) => {
+      s.playback = { ...freshPlayback(), loop: !!src.shots[i]?.playback?.loop };
+    });
     const layers = [...comp.layers];
     layers.splice(idx + 1, 0, copy);
     this.state = {
@@ -497,11 +543,17 @@ export class MediaStore {
   }
 
   /** Make a shot the single active shot of its layer; clicking a shot also
-   *  restores a layer that was removed from the screen (previewOff). */
+   *  restores a layer that was removed from the screen (previewOff) — but
+   *  only in preview. On live, selecting a chip must never silently put a
+   *  cleared/hidden layer back on air. */
   selectShot(compName, layerId, shotId) {
     this.mapLayer(compName, layerId, (l) =>
       l.shots.some((s) => s.id === shotId)
-        ? { ...l, activeShot: shotId, previewOff: false }
+        ? {
+            ...l,
+            activeShot: shotId,
+            ...(compName === "preview" ? { previewOff: false } : {}),
+          }
         : l
     );
   }
@@ -517,8 +569,12 @@ export class MediaStore {
       const shot = makeShot(type || l.type, rest, l.name);
       // Seed the new shot's box from the active shot's geom (or the layer's
       // legacy box) so it appears where the layer currently shows content.
+      // Decks are the exception: a presentation is meant to fill the screen.
       if (GEO_SHOT_TYPES.has(shot.type) && !shot.geom) {
-        const base = l.shots.find((s) => s.id === l.activeShot)?.geom || l;
+        const base =
+          shot.type === "ppt"
+            ? { x: 0, y: 0, w: 100, h: 100 }
+            : l.shots.find((s) => s.id === l.activeShot)?.geom || l;
         shot.geom = {
           x: base?.x ?? 0,
           y: base?.y ?? 0,
@@ -545,7 +601,10 @@ export class MediaStore {
       const copy = structuredClone(l.shots[idx]);
       copy.id = uid();
       copy.name = `${copy.name || "Shot"} copy`;
-      copy.playback = freshPlayback();
+      copy.playback = {
+        ...freshPlayback(),
+        loop: !!l.shots.find((x) => x.id === shotId)?.playback?.loop,
+      };
       // Give the copy its own geometry box (snapshot of the effective box)
       // so it no longer shares position with the original — moving or
       // resizing one afterwards won't drag the other along.
@@ -639,22 +698,67 @@ export class MediaStore {
   take() {
     const preview = this.state.preview;
     const live = this.state.live;
+    // Taking to air starts playback: active video/audio shots with a file
+    // begin playing on live (from their current position). Preview stays
+    // manual — it only plays when the operator presses play.
+    const layers = structuredClone(preview.layers).map((l) => {
+      const shot = l.shots?.find((s) => s.id === l.activeShot);
+      if (
+        shot &&
+        (shot.type === "video" || shot.type === "audio") &&
+        shot.media?.path &&
+        !shot.playback?.playing
+      ) {
+        return {
+          ...l,
+          shots: l.shots.map((s) =>
+            s.id === shot.id
+              ? { ...s, playback: { ...s.playback, playing: true } }
+              : s
+          ),
+        };
+      }
+      return l;
+    });
     this.state = {
       ...this.state,
       live: {
         ...live,
-        layers: structuredClone(preview.layers),
+        layers,
         takeSeq: live.takeSeq + 1,
       },
     };
     this.emit();
   }
 
+  /**
+   * Clear the live program output but KEEP everything: every live layer is
+   * flagged previewOff and its active shot paused, so the live screen goes
+   * black and program audio goes silent while all shots, positions and
+   * play positions stay intact in the deck. previewOff (not visible:false)
+   * is used on purpose — visible:false flips displays back to the bible
+   * program (programLive checks visible), which looked like blinking.
+   * selectShot no longer clears previewOff on live, so clicking chips
+   * can't resurrect cleared layers.
+   */
   clearLive() {
     const live = this.state.live;
     this.state = {
       ...this.state,
-      live: { ...live, layers: [], takeSeq: live.takeSeq + 1 },
+      live: {
+        ...live,
+        layers: live.layers.map((l) => ({
+          ...l,
+          previewOff: true,
+          shots: l.shots.map((s) =>
+            s.id === l.activeShot
+              ? { ...s, playback: { ...s.playback, playing: false } }
+              : s
+          ),
+        })),
+        // no takeSeq bump — Clear must blank the live screen immediately,
+        // not play the take transition over the outgoing layers
+      },
     };
     this.emit();
   }

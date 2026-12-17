@@ -72,14 +72,9 @@ export default function VersesBar({ panel, onPanel }) {
 
       <div className={styles.spacer} />
 
-      <span className={styles.live} data-live={!!state?.live}>
-        <span className={styles.liveDot} />
-        {state?.live ? "Verse on screen" : "Standby"}
-      </span>
-
       {btn("history", "History", "history")}
       {btn("text", "Text slides", "text")}
-      {btn("settings", "Display", "settings")}
+      {btn("settings", "Settings", "settings")}
 
       <button
         className={`${styles.btn} ${styles.btnClear}`}

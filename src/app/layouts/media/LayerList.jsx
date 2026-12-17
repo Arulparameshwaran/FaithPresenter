@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { mediaUrl } from "../../../shared/media";
 import { outlineShadow } from "../mediaout/textUtils";
 import styles from "./MediaLayout.module.css";
 
-const TYPE_ICON = { image: "IMG", video: "VID", text: "TXT", audio: "AUD", camera: "CAM", mic: "MIC" };
-const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera"]);
+const TYPE_ICON = { image: "IMG", video: "VID", text: "TXT", audio: "AUD", camera: "CAM", mic: "MIC", crowd: "CWD", ppt: "PPT" };
+const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera", "crowd", "ppt"]);
 const SHOT_TYPES = [
   ["image", "IMG"],
   ["video", "VID"],
@@ -12,7 +13,19 @@ const SHOT_TYPES = [
   ["audio", "AUD"],
   ["camera", "CAM"],
   ["mic", "MIC"],
+  ["crowd", "CWD"],
+  ["ppt", "PPT"],
 ];
+const SHOT_TYPE_NAMES = {
+  image: "Image",
+  video: "Video",
+  text: "Text",
+  audio: "Audio",
+  camera: "Camera",
+  mic: "Microphone",
+  crowd: "Crowd (clap)",
+  ppt: "PowerPoint",
+};
 
 /** Lyric lines for a text shot: plain text lines, or LRC cues with tags stripped. */
 function textLines(shot) {
@@ -41,6 +54,10 @@ function shotSnippet(shot) {
       return shot.facingMode === "environment" ? "back camera" : "camera";
     case "mic":
       return "microphone";
+    case "crowd":
+      return `clap hands · ${shot.beatSync === "auto" ? "music beat" : `${shot.clapsPerSec ?? 2}/s`}${shot.handsOpen || shot.handsClap ? " · custom" : ""}`;
+    case "ppt":
+      return shot.media?.name ? `${shot.media.name} · slide ${(shot.slideIndex ?? 0) + 1}` : "no file";
     default:
       return "";
   }
@@ -285,6 +302,7 @@ function LayerBand({
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerPos, setPickerPos] = useState(null); // { left, bottom } viewport coords
   const [dragId, setDragId] = useState(null); // shot id being dragged
   const [dropHint, setDropHint] = useState(null); // { id, side } | { append: true }
   const shots = layer.shots || [];
@@ -432,24 +450,44 @@ function LayerBand({
             );
           })}
 
-          {pickerOpen ? (
-            <div className={styles.typePicker}>
-              {SHOT_TYPES.map(([type, label]) => (
-                <button key={type} className={styles.typeBtn} onClick={() => pickShotType(type)}>
-                  {label}
-                </button>
-              ))}
-              <button className={styles.miniBtn} onClick={() => setPickerOpen(false)}>✕</button>
-            </div>
-          ) : (
+          <div className={styles.addShotWrap}>
             <button
               className={styles.addShotBtn}
               title="Add shot to this layer"
-              onClick={() => setPickerOpen(true)}
+              onClick={(e) => {
+                if (pickerOpen) {
+                  setPickerOpen(false);
+                  return;
+                }
+                const r = e.currentTarget.getBoundingClientRect();
+                setPickerPos({
+                  left: Math.max(4, Math.min(r.left, window.innerWidth - 170)),
+                  bottom: window.innerHeight - r.top + 4,
+                });
+                setPickerOpen(true);
+              }}
             >
               + Shot
             </button>
-          )}
+            {pickerOpen &&
+              createPortal(
+                <>
+                  <div className={styles.menuBackdrop} onClick={() => setPickerOpen(false)} />
+                  <div className={styles.typeMenu} style={pickerPos || {}}>
+                    {SHOT_TYPES.map(([type, label]) => (
+                      <button
+                        key={type}
+                        className={styles.typeMenuItem}
+                        onClick={() => pickShotType(type)}
+                      >
+                        {SHOT_TYPE_NAMES[type] || label}
+                      </button>
+                    ))}
+                  </div>
+                </>,
+                document.body
+              )}
+          </div>
         </div>
       </div>
 
@@ -469,9 +507,22 @@ function LayerBand({
   );
 }
 
+const DECK_H_KEY = "fp-deck-height";
+const DECK_H_MIN = 140;
+
+function loadDeckHeight() {
+  try {
+    const v = Number(localStorage.getItem(DECK_H_KEY));
+    return Number.isFinite(v) && v > 0 ? v : null; // null = default 34%
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Bottom "deck": one horizontal band per layer (top of stack first).
  * Each band lists its shots as chips — mixed types allowed, one active.
+ * The top edge is drag-resizable; height persists across restarts.
  */
 export default function LayerList({
   layers,
@@ -490,12 +541,53 @@ export default function LayerList({
   onMoveLayer,
 }) {
   const ordered = [...(layers || [])].reverse(); // topmost layer first
+  const [deckH, setDeckH] = useState(loadDeckHeight);
+  const deckRef = useRef(null);
+
+  // Drag-resize the deck height (dragging up makes it taller).
+  const onDeckResizeDown = (e) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = deckH ?? deckRef.current?.getBoundingClientRect().height ?? 240;
+    const maxH = Math.max(DECK_H_MIN + 80, window.innerHeight * 0.7);
+    const move = (ev) =>
+      setDeckH(Math.max(DECK_H_MIN, Math.min(maxH, startH + startY - ev.clientY)));
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDeckH((h) => {
+        if (h != null) {
+          try {
+            localStorage.setItem(DECK_H_KEY, String(Math.round(h)));
+          } catch {
+            /* storage blocked */
+          }
+        }
+        return h;
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
   return (
-    <div className={styles.deck}>
+    <div
+      ref={deckRef}
+      className={styles.deck}
+      style={deckH != null ? { height: deckH } : undefined}
+    >
+      <div
+        className={styles.deckResize}
+        onPointerDown={onDeckResizeDown}
+        title="Drag to resize"
+      />
       <div className={styles.deckHead}>
-        <span className={styles.deckTitle}>
-          Layers{editing ? ` · ${String(editing).toUpperCase()}` : ""}
-        </span>
+        <span className={styles.deckTitle}>Layers</span>
+        {editing && (
+          <span className={styles.editBadge} data-tone={editing}>
+            Editing {String(editing).toUpperCase()}
+          </span>
+        )}
       </div>
       <div className={styles.deckBody}>
         {ordered.length === 0 && (

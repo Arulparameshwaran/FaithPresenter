@@ -39,6 +39,9 @@ function Section({ title, children }) {
   );
 }
 
+const AOT_KEY = "fp-alwaysOnTop";
+const TAB_KEY = "fp-settings-tab";
+
 export default function SettingsPanel({ onClose }) {
   const state = usePresenterState();
   const s = state?.settings || DEFAULT_SETTINGS;
@@ -54,6 +57,36 @@ export default function SettingsPanel({ onClose }) {
   const [presetName, setPresetName] = useState("");
   const [appliedPreset, setAppliedPreset] = useState(null);
   const appliedTimer = useRef(null);
+  const [tab, setTab] = useState(() => {
+    try {
+      return localStorage.getItem(TAB_KEY) || "general";
+    } catch {
+      return "general";
+    }
+  });
+  const [aot, setAot] = useState(false);
+  const [version, setVersion] = useState("");
+
+  const switchTab = (t) => {
+    setTab(t);
+    try {
+      localStorage.setItem(TAB_KEY, t);
+    } catch {
+      /* storage blocked */
+    }
+  };
+
+  const onToggleAot = async () => {
+    const next = await window.appApi?.toggleAlwaysOnTop?.().catch(() => null);
+    if (typeof next === "boolean") {
+      setAot(next);
+      try {
+        localStorage.setItem(AOT_KEY, next ? "1" : "0");
+      } catch {
+        /* storage blocked */
+      }
+    }
+  };
 
   const applyPreset = (p) => {
     update(p.settings);
@@ -74,6 +107,12 @@ export default function SettingsPanel({ onClose }) {
       .catch(() => {});
     window.presenter?.listPresets?.()
       .then((list) => setPresets(Array.isArray(list) ? list : []))
+      .catch(() => {});
+    window.appApi?.isAlwaysOnTop?.()
+      .then((v) => setAot(!!v))
+      .catch(() => {});
+    window.appApi?.getVersion?.()
+      .then((v) => setVersion(v || ""))
       .catch(() => {});
   }, []);
 
@@ -117,10 +156,52 @@ export default function SettingsPanel({ onClose }) {
   return (
     <aside className={styles.panel}>
       <div className={styles.header}>
-        <span>Display Settings</span>
+        <span>Settings</span>
         <button className={styles.close} onClick={onClose}>✕</button>
       </div>
 
+      <div className={styles.tabs}>
+        <button
+          className={`${styles.tab} ${tab === "general" ? styles.tabActive : ""}`}
+          onClick={() => switchTab("general")}
+        >
+          General
+        </button>
+        <button
+          className={`${styles.tab} ${tab === "display" ? styles.tabActive : ""}`}
+          onClick={() => switchTab("display")}
+        >
+          Display
+        </button>
+      </div>
+
+      {tab === "general" && (
+        <>
+          <Section title="Window">
+            <label className={styles.row}>
+              <span>Always on top</span>
+              <input type="checkbox" checked={aot} onChange={onToggleAot} />
+            </label>
+            <div className={styles.hint}>
+              Keeps this control window above other apps — handy while
+              projecting or screen-capturing.
+            </div>
+          </Section>
+
+          <Section title="About">
+            <div className={styles.row}>
+              <span>FaithPresenter{version ? ` v${version}` : ""}</span>
+            </div>
+            <div className={styles.hint}>
+              Worship &amp; bible presentation. Verses workspace for scripture,
+              Lyrics / Media for stage graphics and program audio.
+            </div>
+          </Section>
+        </>
+      )}
+
+      {tab === "display" && (
+        <>
       <Section title="Font">
         <label className={styles.row}>
           <span>Family</span>
@@ -363,6 +444,8 @@ export default function SettingsPanel({ onClose }) {
       <button className={styles.reset} onClick={() => window.presenter?.setSettings(DEFAULT_SETTINGS)}>
         Reset to defaults
       </button>
+        </>
+      )}
     </aside>
   );
 }

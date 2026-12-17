@@ -39,7 +39,8 @@
     padding:4px;
     display:flex;
     flex-direction:column;
-    z-index:200;
+    z-index:var(--z-menu);
+    animation:fp-drop-in var(--transition-fast) both;
 }
 .item{
     display:flex;
@@ -88,9 +89,11 @@
     display:flex;
     align-items:center;
     justify-content:center;
-    z-index:1000;
+    z-index:var(--z-overlay);
+    animation:fp-fade-in var(--transition-base) both;
 }
 .about{
+    animation:fp-pop-in var(--transition-base) both;
     width:340px;
     background:var(--color-surface-2);
     border:1px solid var(--color-border-strong);

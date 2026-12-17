@@ -40,7 +40,7 @@ export function mediaUrl(path) {
 /** Layers that actually render something on the stage. */
 export function hasVisualContent(comp) {
   return (comp?.layers || []).some(
-    (l) => l.visible && !l.previewOff && ["image", "video", "text", "camera"].includes(l.type)
+    (l) => l.visible && !l.previewOff && ["image", "video", "text", "camera", "crowd", "ppt"].includes(l.type)
   );
 }
 

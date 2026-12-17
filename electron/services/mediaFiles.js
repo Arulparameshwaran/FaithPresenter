@@ -15,6 +15,10 @@ const KIND_FILTERS = {
     name: "Audio",
     extensions: ["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus"],
   },
+  ppt: {
+    name: "PowerPoint",
+    extensions: ["pptx", "pptm"], // OOXML zip only — legacy .ppt is unsupported
+  },
   media: {
     name: "All Media",
     extensions: [

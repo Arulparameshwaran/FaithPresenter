@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useMediaState, mediaUrl, flatLayer } from "../../../shared/media";
 import * as bus from "./audioBus";
+import { BeatDetector } from "./beatDetect";
 
 const COMPS = ["preview", "live"];
 const REPORT_MS = 250;
@@ -26,6 +27,7 @@ export default function MediaEngine() {
   const stateRef = useRef(state);
   const hostRef = useRef(null);
   const entries = useRef(new Map()); // "comp:layerId" -> entry
+  const detectors = useRef(new Map()); // scope -> BeatDetector
 
   useEffect(() => {
     stateRef.current = state;
@@ -36,7 +38,9 @@ export default function MediaEngine() {
 
   const maybePlay = (e) => {
     if (e.kind === "mic" || !e.el) return;
-    if (e.el.paused && !e.el.ended) {
+    // An ended element with loop enabled must still be (re)started — play()
+    // on ended media rewinds to the start and the loop flag keeps it going.
+    if (e.el.paused && (!e.el.ended || e.el.loop)) {
       e.el.play().catch(() => {
         e.awaitingGesture = true;
       });
@@ -56,15 +60,28 @@ export default function MediaEngine() {
       e.endedFlag = false;
     }
     el.loop = !!layer.playback?.loop;
+    el.playbackRate = layer.playbackRate ?? 1;
     const target = layer.playback?.time || 0;
-    if (el.readyState >= 1 && Math.abs(el.currentTime - target) > SEEK_TOLERANCE) {
-      try {
-        el.currentTime = target;
-      } catch {
-        /* seek raced with metadata load */
+    if (el.readyState >= 1) {
+      // Loop-aware drift: playback.time can still hold the pre-wrap (~end)
+      // time for one report cycle while currentTime already wrapped — compare
+      // modulo duration so the wrap isn't "corrected" back to the tail.
+      let diff = target - el.currentTime;
+      const dur = el.duration;
+      if (layer.playback?.loop && Number.isFinite(dur) && dur > 0) {
+        diff -= Math.round(diff / dur) * dur;
+      }
+      if (Math.abs(diff) > SEEK_TOLERANCE) {
+        try {
+          el.currentTime = target;
+        } catch {
+          /* seek raced with metadata load */
+        }
       }
     }
-    if (layer.playback?.playing) {
+    // PREVIEW is a scrub-only surface: its elements are seek clocks, never
+    // players — only the LIVE composition actually plays on air.
+    if (layer.playback?.playing && e.comp !== "preview") {
       maybePlay(e);
     } else {
       e.awaitingGesture = false;
@@ -88,8 +105,13 @@ export default function MediaEngine() {
       const layer = raw ? flatLayer(raw) : null;
       if (!layer) continue;
       const pb = layer.playback;
-      if (!pb?.playing) continue;
-      const ended = !!(e.endedFlag || e.el.ended);
+      // Paused entries report once when their duration becomes known so the
+      // control UI gets a real scrub range; playing entries report every tick.
+      const dur = Number.isFinite(e.el.duration) ? e.el.duration : 0;
+      const durNew = dur > 0 && dur !== e.lastDur;
+      e.lastDur = dur || e.lastDur;
+      if (!pb?.playing && !durNew) continue;
+      const ended = !!e.el.ended;
       updates.push({
         comp: e.comp,
         layerId: e.layerId,
@@ -118,8 +140,7 @@ export default function MediaEngine() {
     };
 
     const onMediaEvent = () => {
-      if (entry.endedFlag || entry.el?.ended) entry.endedFlag = true;
-      else entry.endedFlag = false;
+      entry.endedFlag = !!entry.el?.ended;
       reportNow();
     };
 
@@ -241,12 +262,43 @@ export default function MediaEngine() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Beat detectors: one per program scope, tapped off the bus master. Beats
+  // and tempo estimates are forwarded to the main process, which rebroadcasts
+  // them to every window so beat-synced shots (crowd) stay in time on all
+  // displays even though they are muted slaves.
+  useEffect(() => {
+    if (!state) return;
+    bus.ensureAudio();
+    for (const scope of ["live", "preview"]) {
+      if (detectors.current.has(scope)) continue;
+      const tap = bus.beatTap(scope);
+      if (!tap) continue;
+      const det = new BeatDetector(tap, {
+        onBeat: (b) =>
+          window.mediaApi?.sendBeats?.({ comp: scope, kind: "beat", bpm: b.bpm }),
+        onTempo: (t) =>
+          window.mediaApi?.sendBeats?.({
+            comp: scope,
+            kind: "tempo",
+            bpm: t.bpm,
+            conf: t.conf,
+            level: t.level,
+          }),
+      });
+      det.start();
+      detectors.current.set(scope, det);
+    }
+  }, [state]);
+
   // Cleanup on unmount
   useEffect(() => {
     const map = entries.current;
+    const dets = detectors.current;
     return () => {
       for (const e of map.values()) destroyEntry(e);
       map.clear();
+      for (const d of dets.values()) d.stop();
+      dets.clear();
     };
   }, []);
 

@@ -47,9 +47,38 @@ from another Electron app), unset it before running `electron .`.
   keyframes in `src/app/layouts/transitions.css`.
 - Renderer `src/app/layouts/mediaout/MediaStage.jsx` — shared 1920x1080 stage,
   scaled to fit; all windows are muted "slaves".
+- Shot "look" fields (image/video/camera, in `MEDIA_LOOK`): CSS color grade,
+  crop, blur/rotate/flip/radius/vignette (all GPU-composited), plus
+  `chromaKey` — when enabled, `KeyedMedia.jsx` renders via an opt-in WebGL
+  pass (~30fps, hidden media element keeps clock sync). `playbackRate` on
+  video/audio shots is applied by MediaEngine + useMediaSync.
 - `src/app/layouts/media/MediaEngine.jsx` + `audioBus.js` — control-window-only
   playback engine: owns clocks (reports `media:timeBatch` ~4Hz), routes LIVE
   audio through the `live` bus (gain → analyser → speakers) and PREVIEW audio
   through the silent `preview` bus (gain → analyser, no destination) so both
   visualizers show real audio. Program audio exists exactly once, in the
-  control window.
+  control window. Also runs one `BeatDetector` per scope (tapped off the bus
+  master via `audioBus.beatTap`) and forwards beats/tempo over the
+  `media:beats` IPC channel, which main.js rebroadcasts to ALL windows.
+- `crowd` shot type — ONE centered pair of hands clapping at a steady rate
+  (open pose ⇄ clap pose crossfade + scale punch + ±25ms human jitter).
+  Rendered by `mediaout/CrowdLayer.jsx`; the two poses are images — bundled
+  Noto Color Emoji PNGs in `src/assets/hands/` (open.png = 🙌, clap.png = 👏)
+  by default, replaceable per-shot via `handsOpen`/`handsClap` {path,name}
+  pickers for realistic transparent PNGs. Clap timing (`shot.beatSync`):
+  `"manual"` (default) = self-running timer at `clapsPerSec` (default 2/sec,
+  works with no music); `"auto"` = pulses on `media:beats` events for its
+  composition (see `mediaout/beatBus.js`), detected by per-scope
+  `BeatDetector`s in MediaEngine (whitened per-band spectral flux +
+  IOI-histogram tempo + predicted grid). `autoBg` (default on) dims the
+  hands to a background wash while text/lyrics shots with real content are
+  on air in the same composition — hero when the screen is otherwise empty.
+- `ppt` shot type — PowerPoint deck (.pptx/.pptm only, NOT legacy .ppt)
+  rendered slide-by-slide. Renderer `mediaout/PptLayer.jsx` lazy-imports
+  `@meshesha/pptxjs` (~350 kB chunk, only fetched when a deck is on stage),
+  fetches the file via mediaUrl, `renderToHtml` → per-slide HTML+SVG cached
+  per path; `shot.slideIndex` (0-based) picks the slide, `shot.fit` works
+  like image fit (default contain). Control UI gets the slide count from
+  `media:pptSlides` IPC → `electron/services/pptSlides.js` (loadPptx +
+  listSlides in the main process, cached by file signature). Decks are
+  geometry shots — resizable like images.

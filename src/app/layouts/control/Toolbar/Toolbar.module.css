@@ -70,6 +70,15 @@
     border:1px solid var(--color-border);
     border-radius:var(--radius-pill);
     white-space:nowrap;
+    cursor:pointer;
+    font-family:inherit;
+    transition:border-color var(--transition-fast),background var(--transition-fast);
+}
+.onAir:hover{
+    border-color:var(--color-border-strong);
+}
+.onAir[data-onair="true"]:hover{
+    border-color:var(--color-live);
 }
 .onAirDot{
     width:8px;

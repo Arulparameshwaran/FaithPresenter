@@ -1,97 +1,75 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { mediaUrl } from "../../../shared/media";
 import { parseLrc, cueIndexAt, outlineShadow, textFontStack } from "./textUtils";
 import { useMediaSync } from "./useMediaSync";
+import { lookStyle, layerBox } from "./lookUtils";
+import KeyedMedia from "./KeyedMedia";
+import CrowdLayer from "./CrowdLayer";
+import PptLayer from "./PptLayer";
 import styles from "./MediaStage.module.css";
 
-const GEOMETRY_TYPES = new Set(["image", "video", "text", "camera"]);
-
-/**
- * Per-shot color grade (OBS "Color Correction"-style) → CSS filter string.
- * Only non-default values are emitted so untouched shots render identically.
- */
-function lookFilter(layer) {
-  const f = [];
-  const b = layer.brightness ?? 1;
-  const c = layer.contrast ?? 1;
-  const s = layer.saturate ?? 1;
-  const h = layer.hue ?? 0;
-  const g = layer.grayscale ?? 0;
-  const sep = layer.sepia ?? 0;
-  const inv = layer.invert ?? 0;
-  if (b !== 1) f.push(`brightness(${b})`);
-  if (c !== 1) f.push(`contrast(${c})`);
-  if (s !== 1) f.push(`saturate(${s})`);
-  if (h) f.push(`hue-rotate(${h}deg)`);
-  if (g > 0) f.push(`grayscale(${g})`);
-  if (sep > 0) f.push(`sepia(${sep})`);
-  if (inv > 0) f.push(`invert(${inv})`);
-  return f.length ? f.join(" ") : undefined;
-}
-
-/** Per-shot crop (Wirecast-style L/R/T/B %) → clip-path inset of the shot box. */
-function lookClip(layer) {
-  const t = layer.cropTop ?? 0;
-  const r = layer.cropRight ?? 0;
-  const b = layer.cropBottom ?? 0;
-  const l = layer.cropLeft ?? 0;
-  if (!(t || r || b || l)) return undefined;
-  return `inset(${t}% ${r}% ${b}% ${l}%)`;
-}
-
-/** Shared style for graded media visuals (image/video/camera). */
-function lookStyle(layer) {
-  return {
-    filter: lookFilter(layer),
-    clipPath: lookClip(layer),
-    background: layer.bgColor || undefined,
-  };
-}
-
-function layerBox(layer) {
-  // A shot may carry its own `geom` override; otherwise the layer track's
-  // x/y/w/h applies (flatLayer merges shot fields over layer meta).
-  const g = layer.geom || layer;
-  return {
-    position: "absolute",
-    left: `${g.x ?? layer.x ?? 0}%`,
-    top: `${g.y ?? layer.y ?? 0}%`,
-    width: `${g.w ?? layer.w ?? 100}%`,
-    height: `${g.h ?? layer.h ?? 100}%`,
-    opacity: layer.opacity ?? 1,
-    overflow: "hidden",
-  };
-}
+const GEOMETRY_TYPES = new Set(["image", "video", "text", "camera", "crowd", "ppt"]);
 
 function MediaVisual({ layer }) {
   const ref = useRef(null);
-  useMediaSync(ref, layer.playback);
+  useMediaSync(ref, layer);
   const src = mediaUrl(layer.media?.path);
-  const fit = layer.fit === "contain" ? "contain" : layer.fit === "stretch" ? "fill" : "cover";
+  const fit = layer.fit === "contain" ? "contain" : layer.fit === "stretch" ? "stretch" : "cover";
   const look = lookStyle(layer);
+  // WebGL path mounts only for shader effects CSS can't do (chroma key,
+  // sharpen); everything else stays on the free CSS filter/transform path.
+  const gpu = !!layer.chromaKey?.enabled || (layer.sharpen ?? 0) > 0;
 
   if (layer.type === "image") {
-    return src ? (
-      <img className={styles.media} src={src} alt="" draggable={false} style={{ objectFit: fit, ...look }} />
-    ) : (
-      <div className={styles.placeholder}>{layer.name || "Image"}</div>
+    if (!src) return <div className={styles.placeholder}>{layer.name || "Image"}</div>;
+    if (gpu) {
+      return (
+        <KeyedMedia
+          layer={layer}
+          src={src}
+          kind="image"
+          fit={fit}
+          style={look}
+          className={styles.media}
+        />
+      );
+    }
+    return (
+      <img
+        className={styles.media}
+        src={src}
+        alt=""
+        draggable={false}
+        style={{ objectFit: fit === "stretch" ? "fill" : fit, ...look }}
+      />
     );
   }
 
   // video
-  return src ? (
+  if (!src) return <div className={styles.placeholder}>{layer.name || "Video"}</div>;
+  if (gpu) {
+    return (
+      <KeyedMedia
+        layer={layer}
+        src={src}
+        kind="video"
+        fit={fit}
+        style={look}
+        className={styles.media}
+      />
+    );
+  }
+  return (
     <video
       ref={ref}
       className={styles.media}
       src={src}
-      style={{ objectFit: fit, ...look }}
+      style={{ objectFit: fit === "stretch" ? "fill" : fit, ...look }}
       muted
       playsInline
       preload="auto"
       draggable={false}
     />
-  ) : (
-    <div className={styles.placeholder}>{layer.name || "Video"}</div>
   );
 }
 
@@ -102,12 +80,25 @@ function TextLayer({ layer, layers }) {
   );
   const boxRef = useRef(null);
   const textRef = useRef(null);
+  // Bumped when web fonts finish loading — Tamil/Indic glyphs have different
+  // metrics than the fallback font, so the first auto-fit measurement can be
+  // wrong and must be recomputed once the real font swaps in.
+  const [fontRev, setFontRev] = useState(0);
 
   // Clock: explicit choice, else first playing A/V layer in the composition
   const clockLayer =
     (layer.clockLayerId && layers.find((l) => l.id === layer.clockLayerId)) ||
     layers.find((l) => ["audio", "video"].includes(l.type) && l.playback?.playing);
   const clockTime = clockLayer?.playback?.time || 0;
+
+  useEffect(() => {
+    const fonts = document.fonts;
+    if (!fonts) return;
+    const bump = () => setFontRev((r) => r + 1);
+    fonts.ready.then(bump).catch(() => {});
+    fonts.addEventListener?.("loadingdone", bump);
+    return () => fonts.removeEventListener?.("loadingdone", bump);
+  }, []);
 
   const shadows = [];
   if (layer.outline) {
@@ -136,13 +127,29 @@ function TextLayer({ layer, layers }) {
     const base = layer.fontSize || 64;
     let scale = 1;
     if (layer.autoFit) {
-      const avail = box.clientHeight - (layer.boxBg ? box.clientHeight * 0.04 : 0);
-      for (let i = 0; i < 8; i++) {
+      // Content-box height: clientHeight includes padding, and boxBg padding
+      // ("2% 3%") resolves against the box WIDTH — measure it, don't guess.
+      const cs = window.getComputedStyle(box);
+      const padY =
+        (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const avail = box.clientHeight - padY;
+      // "fill" scales BOTH ways so the box size directly drives text size;
+      // plain `true` only ever shrinks below the chosen fontSize.
+      const fill = layer.autoFit === "fill";
+      // Fill mode targets ~95% of the box so outlines/shadows don't kiss
+      // the edges; shrink mode keeps the full box as its limit.
+      const fitAvail = fill ? avail * 0.95 : avail;
+      for (let i = 0; i < 14; i++) {
         box.style.fontSize = `${base * scale}px`;
         const h = textRef.current?.scrollHeight || 0;
-        if (!avail || !h) break;
+        if (!fitAvail || fitAvail <= 0 || !h) break;
         const need = h / scale;
-        const target = Math.max(0.3, Math.min(1, avail / need));
+        // Floor is deliberately tiny: clipping is worse than small text —
+        // the user can always enlarge the box or pick a smaller fontSize.
+        const raw = fitAvail / need;
+        const target = fill
+          ? Math.min(8, Math.max(0.05, raw))
+          : Math.max(0.05, Math.min(1, raw));
         if (Math.abs(target - scale) < 0.02) {
           scale = target;
           break;
@@ -150,18 +157,26 @@ function TextLayer({ layer, layers }) {
         scale = target;
       }
     }
-    box.style.fontSize = `${base * scale}px`;
+    // Fill mode converges to the box-fitting size regardless of fontSize —
+    // so the Size slider acts as a multiplier of that fit (100 = exactly
+    // fill, 150 = 1.5x, 50 = half). Other modes use the fitted size directly.
+    const fitted = base * scale;
+    const finalPx =
+      layer.autoFit === "fill"
+        ? fitted * Math.min(2, Math.max(0.2, (layer.fontSize || 100) / 100))
+        : fitted;
+    box.style.fontSize = `${finalPx}px`;
   }, [
     layer.autoFit, layer.boxBg, layer.text, layer.lrc, layer.title, layer.mode,
     layer.fontSize, layer.fontFamily, layer.fontWeight, layer.lineHeight,
     layer.letterSpacing, layer.wrap, layer.bold, layer.align, layer.valign,
-    layer.w, layer.h, layer.geom, clockTime,
+    layer.w, layer.h, layer.geom, clockTime, fontRev,
   ]);
 
   const fontSize = layer.fontSize || 64;
 
   const boxStyle = {
-    ...layerBox(layer),
+    ...layerBox(layer, layer.opacity ?? 1),
     display: "flex",
     flexDirection: "column",
     alignItems: layer.align === "left" ? "flex-start" : layer.align === "right" ? "flex-end" : "center",
@@ -261,12 +276,12 @@ function TextLayer({ layer, layers }) {
 
 function CameraLayer({ layer }) {
   const ref = useRef(null);
+  const [stream, setStream] = useState(null);
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el || !navigator.mediaDevices?.getUserMedia) return;
-    let stream = null;
+    if (!navigator.mediaDevices?.getUserMedia) return;
     let dead = false;
+    let s = null;
     const constraints = {
       video: {
         deviceId: layer.deviceId ? { exact: layer.deviceId } : undefined,
@@ -278,22 +293,46 @@ function CameraLayer({ layer }) {
     };
     navigator.mediaDevices
       .getUserMedia(constraints)
-      .then((s) => {
+      .then((st) => {
         if (dead) {
-          s.getTracks().forEach((t) => t.stop());
+          st.getTracks().forEach((t) => t.stop());
           return;
         }
-        stream = s;
-        el.srcObject = s;
-        el.play().catch(() => {});
+        s = st;
+        setStream(st);
       })
       .catch(() => {});
     return () => {
       dead = true;
-      stream?.getTracks().forEach((t) => t.stop());
-      if (el) el.srcObject = null;
+      s?.getTracks().forEach((t) => t.stop());
+      setStream(null);
     };
   }, [layer.deviceId, layer.facingMode]);
+
+  // Plain (non-keyed) path: attach the stream to the visible element.
+  useEffect(() => {
+    const el = ref.current;
+    if (el && stream) {
+      el.srcObject = stream;
+      el.play().catch(() => {});
+    }
+  }, [stream]);
+
+  const look = lookStyle(layer);
+  const gpu = !!layer.chromaKey?.enabled || (layer.sharpen ?? 0) > 0;
+  if (gpu) {
+    if (!stream) return <div className={styles.placeholder}>{layer.name || "Camera"}</div>;
+    return (
+      <KeyedMedia
+        layer={layer}
+        stream={stream}
+        kind="camera"
+        fit={layer.fit === "contain" ? "contain" : "cover"}
+        style={look}
+        className={styles.media}
+      />
+    );
+  }
 
   return (
     <video
@@ -301,7 +340,7 @@ function CameraLayer({ layer }) {
       className={styles.media}
       style={{
         objectFit: layer.fit === "contain" ? "contain" : "cover",
-        ...lookStyle(layer),
+        ...look,
       }}
       autoPlay
       playsInline
@@ -310,7 +349,7 @@ function CameraLayer({ layer }) {
   );
 }
 
-export default function StageLayer({ layer, layers }) {
+export default function StageLayer({ layer, layers, raw, comp }) {
   if (!layer || layer.visible === false || layer.previewOff) return null;
   if (!GEOMETRY_TYPES.has(layer.type)) return null; // audio/mic have no picture
 
@@ -323,11 +362,41 @@ export default function StageLayer({ layer, layers }) {
         return <TextLayer layer={layer} layers={layers} />;
       case "camera":
         return <CameraLayer layer={layer} />;
+      case "crowd":
+        return <CrowdLayer layer={layer} layers={layers} comp={comp} />;
+      case "ppt":
+        return <PptLayer layer={layer} />;
       default:
         return null;
     }
   })();
 
   if (!inner) return null;
-  return <div style={layerBox(layer)}>{inner}</div>;
+
+  // Effective opacity = track opacity × active-shot opacity (media shots only
+  // expose the shot slider; text uses glyph-level textOpacity instead).
+  const shot =
+    raw?.shots?.find((s) => s.id === raw.activeShot) || raw?.shots?.[0] || null;
+  const boxOpacity = raw
+    ? (raw.opacity ?? 1) * (shot?.type !== "text" ? shot?.opacity ?? 1 : 1)
+    : layer.opacity ?? 1;
+
+  const vignette =
+    layer.type !== "text" && (layer.vignette ?? 0) > 0 ? (
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: "none",
+          background: `radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(0,0,0,${((layer.vignette ?? 0) * 0.9).toFixed(2)}) 100%)`,
+        }}
+      />
+    ) : null;
+
+  return (
+    <div style={layerBox(layer, boxOpacity)}>
+      {inner}
+      {vignette}
+    </div>
+  );
 }

@@ -1,6 +1,6 @@
 import styles from "./Toolbar.module.css";
 import { usePresenterState } from "../../../../shared/presenter";
-import { useMediaState } from "../../../../shared/media";
+import { useMediaState, mediaApi } from "../../../../shared/media";
 
 function Icon({ d, size = 15 }) {
   return (
@@ -16,7 +16,7 @@ const ICON_SETTINGS = "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a
 /**
  * App-level top navigation — the bar every section shares.
  * Workspace tabs switch the editor below; section-specific buttons live in
- * each workspace's own contextual bar (VersesBar / MediaToolbar).
+ * each workspace's own contextual bar (VersesBar) or monitor footers.
  * `panel`/`onPanel` are owned by ControlLayout so the T hotkey can cycle
  * panels and both bars stay in sync.
  */
@@ -30,6 +30,21 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
     (media.live?.layers || []).some((l) => l.visible !== false)
   );
   const onAir = mediaOn ? "Lyrics" : state?.live ? "Verses" : null;
+
+  // Single program switch: the ON AIR pill shows what is on the screens
+  // (Lyrics / Verses / Standby) and clicking it toggles the program source
+  // (L hotkey does the same).
+  const api = mediaApi();
+  const toggleProgram = () => {
+    if (!api) return;
+    if (mediaOn) {
+      api.setProgramActive(false);
+    } else {
+      const liveEmpty = !(media?.live?.layers || []).length;
+      if (liveEmpty && (media?.preview?.layers || []).length) api.take();
+      api.setProgramActive(true);
+    }
+  };
 
   return (
     <header className={styles.toolbar}>
@@ -55,14 +70,19 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
 
       <div className={styles.spacer} />
 
-      <div
+      <button
         className={styles.onAir}
         data-onair={!!onAir}
-        title={onAir ? `Screens are showing ${onAir}` : "Nothing on the screens"}
+        onClick={toggleProgram}
+        title={
+          onAir
+            ? `Screens are showing ${onAir} — click to switch program (L)`
+            : "Nothing on the screens — click to take Lyrics live"
+        }
       >
         <span className={styles.onAirDot} />
         {onAir ? `ON AIR · ${onAir.toUpperCase()}` : "STANDBY"}
-      </div>
+      </button>
 
       <button
         className={`${styles.navBtn} ${panel === "settings" ? styles.navBtnActive : ""}`}

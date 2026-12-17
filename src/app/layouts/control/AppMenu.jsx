@@ -94,6 +94,11 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
         { label: "Text slides", disabled: workspace !== "verses", action: () => onPanel?.("text") },
         { label: "Display settings", action: () => onPanel?.("settings") },
         { sep: true },
+        {
+          label: "Rebind keyboard shortcuts…",
+          action: () => window.dispatchEvent(new Event("fp:open-keys")),
+        },
+        { sep: true },
         { label: "Reload window", action: () => window.appApi?.reload() },
         { label: "Toggle fullscreen", action: () => window.appApi?.toggleFullscreen() },
         { label: "Always on top", action: () => window.appApi?.toggleAlwaysOnTop() },
@@ -193,7 +198,7 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
               </div>
             </div>
             <div className={styles.aboutHint}>
-              Rebind keys via ⌨ Keys in the Lyrics workspace toolbar.
+              Rebind keys via View → Rebind keyboard shortcuts in the Lyrics workspace.
             </div>
             <button className={styles.aboutClose} onClick={() => setAboutOpen(false)}>
               Close

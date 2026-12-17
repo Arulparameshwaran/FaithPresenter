@@ -16,7 +16,7 @@ const TRANSITION_CLASS = {
   "wipe-down": "tr-wipe-down-in",
 };
 
-const GEO_TYPES = new Set(["image", "video", "text", "camera"]);
+const GEO_TYPES = new Set(["image", "video", "text", "camera", "crowd", "ppt"]);
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const HANDLE_CURSOR = {
   nw: "nwse-resize", se: "nwse-resize",
@@ -25,12 +25,13 @@ const HANDLE_CURSOR = {
   e: "ew-resize", w: "ew-resize",
 };
 
-function LayerStack({ layers }) {
-  const flats = (layers || []).map(flatLayer);
+function LayerStack({ layers, comp }) {
+  const raws = layers || [];
+  const flats = raws.map(flatLayer);
   return (
     <>
-      {flats.map((l) => (
-        <StageLayer key={l.id} layer={l} layers={flats} />
+      {raws.map((raw, i) => (
+        <StageLayer key={raw.id} layer={flats[i]} layers={flats} raw={raw} comp={comp} />
       ))}
     </>
   );
@@ -69,24 +70,33 @@ function computeGeom(d) {
  * layer track and of sibling shots. onPatchGeom(layerId, geom, shotId) —
  * shotId set means patch shot.geom, otherwise patch the layer's x/y/w/h.
  */
-function EditOverlay({ layers, scale, onPatchGeom, onSelectShot }) {
+function EditOverlay({ layers, scale, onPatchGeom, onSelectShot, selectedShot }) {
   const stageRef = useRef(null);
   const drag = useRef(null);
   const pending = useRef(null);
   const raf = useRef(0);
   const [activeKey, setActiveKey] = useState(null);
+  // Live geometry of the box being dragged — the outline follows the
+  // pointer instead of freezing at the drag-start rect while rAF patches
+  // move the actual content.
+  const [dragGeom, setDragGeom] = useState(null);
   const patchRef = useRef(onPatchGeom);
   useEffect(() => {
     patchRef.current = onPatchGeom;
   }, [onPatchGeom]);
 
-  const hs = clamp(14 / Math.max(scale, 0.15), 14, 40); // handle size in stage px
+  // Bigger hit targets — handles only appear on the selected box, so they
+  // can afford to be generous without cluttering the stage.
+  const hs = clamp(20 / Math.max(scale, 0.15), 20, 48); // handle size in stage px
+  const selLayerId = selectedShot?.layerId ?? null;
+  const selShotId = selectedShot?.shotId ?? null;
 
   const flush = useCallback(() => {
     raf.current = 0;
     if (pending.current) {
       const p = pending.current;
       patchRef.current?.(p.layerId, p.geom, p.shotId);
+      setDragGeom({ key: p.key, geom: p.geom });
       pending.current = null;
     }
   }, []);
@@ -118,6 +128,7 @@ function EditOverlay({ layers, scale, onPatchGeom, onSelectShot }) {
       pending.current = null;
       drag.current = null;
       setActiveKey(null);
+      setDragGeom(null);
     },
     [onMove]
   );
@@ -176,16 +187,20 @@ function EditOverlay({ layers, scale, onPatchGeom, onSelectShot }) {
     <div ref={stageRef} className={styles.editOverlay}>
       {items.map((it) => {
         const active = it.key === activeKey;
-        const o = it.orig;
+        const selected =
+          it.key === `${selLayerId}:${selShotId}` ||
+          it.shot?.id === selShotId ||
+          (selShotId == null && it.layerId === selLayerId);
+        const g = dragGeom?.key === it.key ? dragGeom.geom : it.orig;
         return (
           <div
             key={it.key}
-            className={`${styles.editBox} ${active ? styles.editBoxActive : ""}`}
+            className={`${styles.editBox} ${active || selected ? styles.editBoxActive : ""}`}
             style={{
-              left: `${o.x}%`,
-              top: `${o.y}%`,
-              width: `${o.w}%`,
-              height: `${o.h}%`,
+              left: `${g.x}%`,
+              top: `${g.y}%`,
+              width: `${g.w}%`,
+              height: `${g.h}%`,
               cursor: "move",
             }}
             onPointerDown={(e) => startDrag(e, it, "move")}
@@ -195,7 +210,16 @@ function EditOverlay({ layers, scale, onPatchGeom, onSelectShot }) {
             }}
           >
             <span className={styles.editTag}>{it.name}</span>
-            {HANDLES.map((h) => (
+            {(selected || active) && HANDLES.map((h) => {
+              // Handles normally straddle the box edge — but when the box is
+              // flush with the stage (e.g. full-screen text shots), the outer
+              // half is clipped by the stage's overflow:hidden, leaving an
+              // ungrabbable sliver. Pull those handles inside instead.
+              const flushTop = g.y <= 1;
+              const flushBottom = g.y + g.h >= 99;
+              const flushLeft = g.x <= 1;
+              const flushRight = g.x + g.w >= 99;
+              return (
               <div
                 key={h}
                 className={styles.editHandle}
@@ -203,14 +227,15 @@ function EditOverlay({ layers, scale, onPatchGeom, onSelectShot }) {
                   width: hs,
                   height: hs,
                   cursor: HANDLE_CURSOR[h],
-                  ...(h.includes("n") ? { top: -hs / 2 } : {}),
-                  ...(h.includes("s") ? { bottom: -hs / 2 } : {}),
-                  ...(h.includes("w") ? { left: -hs / 2 } : {}),
-                  ...(h.includes("e") ? { right: -hs / 2 } : {}),
+                  ...(h.includes("n") ? { top: flushTop ? hs / 2 : -hs / 2 } : {}),
+                  ...(h.includes("s") ? { bottom: flushBottom ? hs / 2 : -hs / 2 } : {}),
+                  ...(h.includes("w") ? { left: flushLeft ? hs / 2 : -hs / 2 } : {}),
+                  ...(h.includes("e") ? { right: flushRight ? hs / 2 : -hs / 2 } : {}),
                 }}
                 onPointerDown={(e) => startDrag(e, it, h)}
               />
-            ))}
+              );
+            })}
           </div>
         );
       })}
@@ -231,6 +256,7 @@ export default function MediaStage({
   editable = false,
   onPatchGeom,
   onSelectShot,
+  selectedShot = null,
 }) {
   const state = useMediaState();
   const comp = state?.[composition];
@@ -282,8 +308,16 @@ export default function MediaStage({
     const type = composition === "live" ? state?.transition?.type : "cut";
     const cls = TRANSITION_CLASS[type];
     const dur = state?.transition?.durationMs ?? 600;
-    if (cls && old && old.length > 0) {
-      setSwap({ layers: old, cls, dur });
+    // Layers hidden in the incoming comp must leave the screen IMMEDIATELY —
+    // don't keep them in the outgoing transition stack or they'd linger
+    // visibly on live until the transition finishes.
+    const incoming = comp?.layers || [];
+    const hiddenIds = new Set(
+      incoming.filter((l) => l.visible === false || l.previewOff).map((l) => l.id)
+    );
+    const outgoing = (old || []).filter((l) => !hiddenIds.has(l.id));
+    if (cls && outgoing.length > 0) {
+      setSwap({ layers: outgoing, cls, dur });
       fadeTimer.current = setTimeout(() => setSwap(null), dur + 80);
     } else {
       setSwap(null);
@@ -301,12 +335,19 @@ export default function MediaStage({
           transform,
         }}
       >
-        {swap && <LayerStack layers={swap.layers} />}
+        {swap && (
+          <div
+            className={`${styles.takeIn} tr-fade-out`}
+            style={{ "--tr-dur": `${swap.dur}ms` }}
+          >
+            <LayerStack layers={swap.layers} comp={composition} />
+          </div>
+        )}
         <div
           className={`${styles.takeIn} ${swap ? swap.cls : ""}`}
           style={swap ? { "--tr-dur": `${swap.dur}ms` } : undefined}
         >
-          <LayerStack layers={comp?.layers} />
+          <LayerStack layers={comp?.layers} comp={composition} />
         </div>
         {editable && (
           <EditOverlay
@@ -314,6 +355,7 @@ export default function MediaStage({
             scale={scale}
             onPatchGeom={onPatchGeom}
             onSelectShot={onSelectShot}
+            selectedShot={selectedShot}
           />
         )}
       </div>

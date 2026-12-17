@@ -1,9 +1,9 @@
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import { app, BrowserWindow, ipcMain, screen, session, shell } from "electron";
 import path from "node:path";
 import { readFileSync, writeFileSync, mkdirSync, watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createControlWindow } from "../windows/controlWindow.js";
-import { createDisplayWindows } from "../windows/displayWindow.js";
+import { createDisplayWindow } from "../windows/displayWindow.js";
 import {
   createMediaControlWindow,
   createPreviewWindow,
@@ -13,11 +13,16 @@ import { PresenterStore } from "../state/presenterStore.js";
 import { MediaStore, serializeLayers } from "../state/mediaStore.js";
 import { MediaServer } from "../services/mediaServer.js";
 import { pickMediaFile, pickTextFile } from "../services/mediaFiles.js";
+import { pptSlideCount } from "../services/pptSlides.js";
 import { resolveBibleId, getChapterVerses } from "../services/apiBible.js";
 import { listCustomBibles, importBible, readLocalIndex, readLocalBook } from "../services/customBibles.js";
+import { listSongs, saveSong, deleteSong } from "../services/songs.js";
 
 let controlWindow;
 let displayWindows = [];
+const displayWindowMap = new Map(); // display.id -> BrowserWindow
+let displaySyncTimer = null;
+let displaySyncChain = Promise.resolve();
 let mediaWindow;
 let previewWindow;
 let liveWindow;
@@ -112,6 +117,56 @@ function persist(filePath, timerRef, getPayload) {
   }, 400);
 }
 
+/**
+ * Reconcile display windows with the currently connected displays:
+ * create windows for new displays, close windows on removed displays, and
+ * re-fit windows whose display geometry changed (mirror <-> extend, etc.).
+ */
+async function syncDisplayWindows() {
+  const displays = screen.getAllDisplays();
+  const liveIds = new Set(displays.map((d) => d.id));
+
+  for (const [id, win] of displayWindowMap) {
+    if (!liveIds.has(id)) {
+      if (!win.isDestroyed()) win.destroy();
+      displayWindowMap.delete(id);
+    }
+  }
+
+  for (const display of displays) {
+    const bounds = display.bounds;
+    const existing = displayWindowMap.get(display.id);
+    if (existing && !existing.isDestroyed()) {
+      const b = existing.getBounds();
+      if (
+        b.x !== bounds.x || b.y !== bounds.y ||
+        b.width !== bounds.width || b.height !== bounds.height
+      ) {
+        existing.setBounds(bounds);
+      }
+      if (!existing.isFullScreen()) existing.setFullScreen(true);
+      continue;
+    }
+    const win = await createDisplayWindow(display);
+    displayWindowMap.set(display.id, win);
+    win.on("closed", () => {
+      displayWindowMap.delete(display.id);
+      displayWindows = displayWindows.filter((w) => w !== win);
+    });
+    displayWindows.push(win);
+  }
+  displayWindows = displayWindows.filter((w) => !w.isDestroyed());
+}
+
+function scheduleDisplaySync() {
+  clearTimeout(displaySyncTimer);
+  displaySyncTimer = setTimeout(() => {
+    displaySyncChain = displaySyncChain
+      .then(() => syncDisplayWindows())
+      .catch((err) => console.error("Display sync failed:", err));
+  }, 250);
+}
+
 function broadcast(state) {
   for (const win of [controlWindow, ...displayWindows]) {
     if (win && !win.isDestroyed()) {
@@ -195,6 +250,11 @@ function registerIpc() {
   ipcMain.handle("bible:localIndex", (_e, { dir }) => readLocalIndex(dir));
   ipcMain.handle("bible:localChapter", (_e, { dir, book }) => readLocalBook(dir, book));
 
+  // User song library (songs.json in userData)
+  ipcMain.handle("songs:list", () => listSongs());
+  ipcMain.handle("songs:save", (_e, song) => saveSong(song));
+  ipcMain.handle("songs:delete", (_e, id) => deleteSong(id));
+
   // ---- Media / stage presenter ----
   ipcMain.handle("media:getState", () => mediaStore.getState());
   ipcMain.handle("media:addLayer", (_e, comp, type, init) =>
@@ -226,6 +286,16 @@ function registerIpc() {
   ipcMain.on("media:setTransition", (_e, patch) => mediaStore.setTransition(patch));
   // High-frequency clock reports from the control window's media engine
   ipcMain.on("media:timeBatch", (_e, updates) => mediaStore.applyTimeUpdates(updates));
+  // Beat/tempo reports from the control window's beat detectors — rebroadcast
+  // to every window (including the sender, whose preview/live monitors also
+  // render beat-synced shots).
+  ipcMain.on("media:beats", (_e, payload) => {
+    for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, ...displayWindows]) {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send("media:beats", payload);
+      }
+    }
+  });
 
   // App-level window controls for the menu bar
   ipcMain.on("app:quit", () => app.quit());
@@ -247,12 +317,21 @@ function registerIpc() {
     w.setAlwaysOnTop(next);
     return next;
   });
+  ipcMain.handle("app:isAlwaysOnTop", (e) =>
+    BrowserWindow.fromWebContents(e.sender)?.isAlwaysOnTop() ?? false
+  );
   ipcMain.handle("app:getVersion", () => app.getVersion());
+  ipcMain.handle("app:openExternal", (_e, url) => {
+    if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+      shell.openExternal(url).catch(() => {});
+    }
+  });
 
   ipcMain.handle("media:pickFile", (e, kind) =>
     pickMediaFile(kind, BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle("media:pickText", (e) =>
     pickTextFile(BrowserWindow.fromWebContents(e.sender)));
+  ipcMain.handle("media:pptSlides", (_e, filePath) => pptSlideCount(filePath));
 
   ipcMain.on("media:openPreview", () => {
     if (previewWindow && !previewWindow.isDestroyed()) {
@@ -319,7 +398,12 @@ app.whenReady().then(async () => {
   mediaStore.setMediaBase(mediaServer.base);
   registerIpc();
   controlWindow = await createControlWindow();
-  displayWindows = await createDisplayWindows();
+  await syncDisplayWindows();
+  // Reconcile display windows when monitors are hot-plugged or the OS
+  // switches mirror <-> extend (display ids/bounds change).
+  screen.on("display-added", scheduleDisplaySync);
+  screen.on("display-removed", scheduleDisplaySync);
+  screen.on("display-metrics-changed", scheduleDisplaySync);
   // The lyrics/media editor now lives inside the control window; the
   // standalone media window is created lazily via media:focus if needed.
 
@@ -327,8 +411,8 @@ app.whenReady().then(async () => {
     if (controlWindow === null) {
       controlWindow = await createControlWindow();
     }
-    if (displayWindows.length === 0) {
-      displayWindows = await createDisplayWindows();
+    if (displayWindowMap.size === 0) {
+      await syncDisplayWindows();
     }
   });
 });

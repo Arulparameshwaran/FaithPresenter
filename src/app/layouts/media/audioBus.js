@@ -86,6 +86,27 @@ export function getAnalyser(scope = "live") {
   return busFor(scope)?.analyser || null;
 }
 
+const taps = new Map(); // scope -> AnalyserNode (beat detection tap on master)
+
+/**
+ * Extra wideband analyser tapped off a scope's master bus, for the beat
+ * detector. Connects a second consumer to master — the program path is
+ * untouched. fftSize 2048 / no smoothing gives the time resolution onset
+ * detection needs.
+ */
+export function beatTap(scope = "live") {
+  const bus = busFor(scope);
+  if (!bus) return null;
+  if (!taps.has(scope)) {
+    const a = ctx.createAnalyser();
+    a.fftSize = 2048;
+    a.smoothingTimeConstant = 0;
+    bus.master.connect(a);
+    taps.set(scope, a);
+  }
+  return taps.get(scope);
+}
+
 export function getContext() {
   return ensureAudio();
 }
