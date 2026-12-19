@@ -44,11 +44,18 @@
     padding:7px 18px;
     font-weight:700;
     font-size:0.9rem;
+    letter-spacing:0.02em;
     cursor:pointer;
     box-shadow:0 0 14px rgba(239,68,68,0.35);
+    transition:background var(--transition-fast),box-shadow var(--transition-fast),transform var(--transition-fast);
 }
 .takeBtn:hover{
-    background:#f87171;
+    background:var(--color-live-hover);
+    box-shadow:0 0 20px rgba(239,68,68,0.5);
+}
+.takeBtn:active{
+    transform:translateY(1px);
+    box-shadow:0 0 10px rgba(239,68,68,0.3);
 }
 .btn{
     background:var(--color-background);
@@ -59,19 +66,22 @@
     cursor:pointer;
     font-size:0.82rem;
     white-space:nowrap;
+    transition:background var(--transition-fast),border-color var(--transition-fast),color var(--transition-fast);
 }
 .btn:hover:not(:disabled){
-    background:var(--color-border);
+    background:var(--color-surface-3);
+    border-color:var(--color-border-strong);
 }
 .btn:disabled{
     opacity:0.4;
     cursor:default;
 }
 .btnDanger{
-    color:#f87171;
+    color:var(--color-live-hover);
 }
 .btnDanger:hover:not(:disabled){
-    background:#3f1d1d;
+    background:var(--color-danger-surface);
+    border-color:var(--color-live);
 }
 
 .stageRow{
@@ -97,8 +107,7 @@
     position:absolute;
     top:var(--spacing-sm);
     bottom:0;
-    width:9px;
-    margin-left:-4px;
+    width:8px;
     cursor:col-resize;
     z-index:5;
     display:flex;
@@ -159,10 +168,12 @@
     font-weight:var(--font-weight-medium);
     padding:3px 8px;
     cursor:pointer;
+    transition:background var(--transition-fast),color var(--transition-fast);
 }
 .paneTabActive{
     background:var(--color-accent);
     color:#fff;
+    box-shadow:var(--shadow-sm);
 }
 .paneTab:hover:not(.paneTabActive){
     color:var(--color-text);
@@ -171,6 +182,7 @@
     flex:1;
     overflow-y:auto;
     min-height:0;
+    scrollbar-gutter:stable;
 }
 .vizStrip{
     flex-shrink:0;
@@ -197,7 +209,7 @@
     color:var(--color-preview-text);
 }
 .vizLabel[data-tone="live"]{
-    color:#fca5a5;
+    color:var(--color-live-text-strong);
 }
 .vizCanvas{
     flex:1;
@@ -282,7 +294,7 @@
     border:1px solid var(--color-preview);
 }
 .editBadge[data-tone="live"]{
-    color:#fecaca;
+    color:var(--color-live-text);
     background:var(--color-live-soft);
     border:1px solid var(--color-live);
 }
@@ -322,7 +334,7 @@
     cursor:pointer;
 }
 .bandMeta:hover{
-    background:rgba(59,130,246,0.05);
+    background:var(--color-accent-faint);
 }
 .bandBadge{
     font-size:0.62rem;
@@ -345,7 +357,7 @@
     margin:-1px -3px;
 }
 .bandName:hover{
-    background:rgba(59,130,246,0.08);
+    background:var(--color-accent-faint);
 }
 .bandOff .bandName{
     opacity:0.55;
@@ -354,14 +366,14 @@
 .bandOffTag{
     font-size:0.6rem;
     font-weight:700;
-    color:#f59e0b;
-    border:1px solid rgba(245,158,11,0.5);
+    color:var(--color-warning);
+    border:1px solid var(--color-warning-border);
     border-radius:3px;
     padding:0 3px;
     text-decoration:none;
 }
 .bandOffBtn{
-    color:#f59e0b !important;
+    color:var(--color-warning) !important;
 }
 .bandCount{
     font-size:0.68rem;
@@ -375,12 +387,16 @@
 .bandBtns button{
     background:none;
     border:none;
+    border-radius:4px;
     color:var(--color-text-secondary);
     cursor:pointer;
     font-size:0.8rem;
-    padding:1px 4px;
+    line-height:1;
+    padding:3px 6px;
+    transition:background var(--transition-fast),color var(--transition-fast);
 }
 .bandBtns button:hover{
+    background:var(--color-surface-3);
     color:var(--color-text);
 }
 .bandShots{
@@ -471,13 +487,18 @@
     border-radius:var(--radius-sm);
     background:var(--color-background);
     cursor:pointer;
+    transition:border-color var(--transition-fast),background var(--transition-fast),box-shadow var(--transition-fast),transform var(--transition-fast);
 }
 .shotChip:hover{
     border-color:var(--color-accent);
+    box-shadow:var(--shadow-sm);
+}
+.shotChip:active{
+    transform:scale(0.985);
 }
 .shotChipActive{
-    border-color:rgba(34,197,94,0.55);
-    background:rgba(34,197,94,0.06);
+    border-color:var(--color-success-border);
+    background:var(--color-success-soft);
 }
 .shotChipSel{
     box-shadow:0 0 0 1px var(--color-accent);
@@ -492,7 +513,7 @@
     box-shadow:inset -3px 0 0 var(--color-accent-text);
 }
 .bandShotsDrop{
-    background:rgba(59,130,246,0.06);
+    background:var(--color-accent-faint);
     border-radius:var(--radius-sm);
 }
 .shotChipPrev{
@@ -550,12 +571,15 @@
 .shotChipBtns button{
     background:none;
     border:none;
+    border-radius:3px;
     color:#ddd;
     cursor:pointer;
     font-size:0.75rem;
+    line-height:1;
     padding:2px 5px;
 }
 .shotChipBtns button:hover{
+    background:rgba(255,255,255,0.14);
     color:#fff;
 }
 .layerSettingsBar{
@@ -699,11 +723,14 @@
     cursor:pointer;
     transition:border-color var(--transition-base),box-shadow var(--transition-base);
 }
+.monitor:hover{
+    border-color:var(--color-border-strong);
+}
 .monitor_preview .monitorLabel{
     color:var(--color-preview-text);
 }
 .monitor_live .monitorLabel{
-    color:#fca5a5;
+    color:var(--color-live-text-strong);
 }
 .monitorActive.monitor_preview{
     border-color:var(--color-preview);
@@ -742,15 +769,23 @@
 }
 .monitorTag[data-tone="live"]{
     background:var(--color-live-soft);
-    color:#fca5a5;
+    color:var(--color-live-text-strong);
 }
 .onAir{
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
     margin-left:auto;
     color:var(--color-live);
     animation:pulse 1.2s infinite;
 }
-@keyframes pulse{
-    50%{opacity:0.4;}
+.onAir::before{
+    content:"";
+    width:6px;
+    height:6px;
+    border-radius:50%;
+    background:currentColor;
+    box-shadow:0 0 6px currentColor;
 }
 .screen{
     position:relative;
@@ -1017,8 +1052,8 @@
     animation:pulse 1s ease-in-out infinite;
 }
 .keyBtnDup{
-    border-color:rgba(245,158,11,0.6);
-    color:#f59e0b;
+    border-color:var(--color-warning-border);
+    color:var(--color-warning);
 }
 .keysFoot{
     padding:8px 12px;

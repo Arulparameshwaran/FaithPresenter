@@ -55,3 +55,6 @@ Thumbs.db
 
 # Coverage
 coverage/
+ 
+#Private file
+gittoken.txt

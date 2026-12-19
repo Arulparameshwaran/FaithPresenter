@@ -116,67 +116,83 @@ function TextLayer({ layer, layers }) {
   const dimOpacity = layer.lrcDimOpacity ?? 0.45;
   const wrap = layer.wrap !== false;
 
-  // Auto-fit: iteratively measure the rendered text block against the layer
-  // box and write a scaled fontSize straight to the DOM. Runs synchronously in
-  // a layout effect (before paint) with no React state, so there is no
-  // render/measure loop to bounce; each pass re-measures so line wrapping is
-  // accounted for. needAtBase = scrollHeight / scale (height at scale 1).
+  // Auto-fit: measure the rendered text block against the layer box and
+  // write a scaled fontSize straight to the DOM. Runs synchronously in a
+  // layout effect (before paint) with no React state, so there is no
+  // render/measure loop to bounce.
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box) return;
     const base = layer.fontSize || 64;
-    let scale = 1;
-    if (layer.autoFit) {
-      // Content-box height: clientHeight includes padding, and boxBg padding
-      // ("2% 3%") resolves against the box WIDTH — measure it, don't guess.
-      const cs = window.getComputedStyle(box);
-      const padY =
-        (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-      const avail = box.clientHeight - padY;
-      // "fill" scales BOTH ways so the box size directly drives text size;
-      // plain `true` only ever shrinks below the chosen fontSize.
-      const fill = layer.autoFit === "fill";
-      // Fill mode targets ~95% of the box so outlines/shadows don't kiss
-      // the edges; shrink mode keeps the full box as its limit.
-      const fitAvail = fill ? avail * 0.95 : avail;
-      for (let i = 0; i < 14; i++) {
-        box.style.fontSize = `${base * scale}px`;
-        const h = textRef.current?.scrollHeight || 0;
-        if (!fitAvail || fitAvail <= 0 || !h) break;
-        const need = h / scale;
-        // Floor is deliberately tiny: clipping is worse than small text —
-        // the user can always enlarge the box or pick a smaller fontSize.
-        const raw = fitAvail / need;
-        const target = fill
-          ? Math.min(8, Math.max(0.05, raw))
-          : Math.max(0.05, Math.min(1, raw));
-        if (Math.abs(target - scale) < 0.02) {
-          scale = target;
-          break;
-        }
-        scale = target;
-      }
+    if (!layer.autoFit) {
+      box.style.fontSize = `${base}px`;
+      return;
+    }
+    // Content-box size: clientHeight includes padding, and boxBg padding
+    // ("2% 3%") resolves against the box WIDTH — measure it, don't guess.
+    const cs = window.getComputedStyle(box);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const avail = box.clientHeight - padY;
+    const availW = box.clientWidth - padX;
+    // "fill" scales BOTH ways so the box size directly drives text size;
+    // plain `true` only ever shrinks below the chosen fontSize.
+    const fill = layer.autoFit === "fill";
+    // Fill mode targets ~95% of the box so outlines/shadows don't kiss
+    // the edges; shrink mode keeps the full box as its limit.
+    const fitAvail = fill ? avail * 0.95 : avail;
+    // Floor is deliberately tiny: clipping is worse than small text — the
+    // user can always enlarge the box or pick a smaller fontSize.
+    const MIN_SCALE = 0.05;
+    if (!fitAvail || fitAvail <= 0) {
+      box.style.fontSize = `${base * MIN_SCALE}px`;
+      return;
+    }
+    // Height is NOT linear in font size once text wraps (halving the font
+    // can quarter the height), so a ratio-based loop oscillates forever
+    // between two sizes. Binary-search the largest scale that still fits.
+    const fits = (scale) => {
+      box.style.fontSize = `${base * scale}px`;
+      const el = textRef.current;
+      if (!el) return false;
+      if (el.scrollHeight > fitAvail + 0.5) return false;
+      if (!wrap && availW > 0 && el.scrollWidth > availW + 0.5) return false;
+      return true;
+    };
+    let lo = MIN_SCALE;
+    let hi = fill ? 8 : 1;
+    if (!fits(lo)) {
+      box.style.fontSize = `${base * lo}px`;
+      return;
+    }
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) lo = mid;
+      else hi = mid;
     }
     // Fill mode converges to the box-fitting size regardless of fontSize —
     // so the Size slider acts as a multiplier of that fit (100 = exactly
     // fill, 150 = 1.5x, 50 = half). Other modes use the fitted size directly.
-    const fitted = base * scale;
-    const finalPx =
-      layer.autoFit === "fill"
-        ? fitted * Math.min(2, Math.max(0.2, (layer.fontSize || 100) / 100))
-        : fitted;
+    const fitted = base * lo;
+    const finalPx = fill
+      ? fitted * Math.min(2, Math.max(0.2, (layer.fontSize || 100) / 100))
+      : fitted;
     box.style.fontSize = `${finalPx}px`;
   }, [
     layer.autoFit, layer.boxBg, layer.text, layer.lrc, layer.title, layer.mode,
     layer.fontSize, layer.fontFamily, layer.fontWeight, layer.lineHeight,
     layer.letterSpacing, layer.wrap, layer.bold, layer.align, layer.valign,
-    layer.w, layer.h, layer.geom, clockTime, fontRev,
+    layer.w, layer.h, layer.geom, clockTime, fontRev, wrap,
   ]);
 
   const fontSize = layer.fontSize || 64;
 
   const boxStyle = {
-    ...layerBox(layer, layer.opacity ?? 1),
+    // StageLayer's wrapper already positions the shot (geometry + opacity),
+    // so the text box just fills it. Re-applying layerBox() here nested the
+    // geometry inside itself: a 50% box became 25% and clipped text early.
+    position: "absolute",
+    inset: 0,
     display: "flex",
     flexDirection: "column",
     alignItems: layer.align === "left" ? "flex-start" : layer.align === "right" ? "flex-end" : "center",

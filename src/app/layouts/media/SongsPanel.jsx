@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { songSearchBlob, findMatch, norm, toRoman } from "../../../shared/tamil";
+import { searchSongs } from "../../../shared/tamil";
 import styles from "./SongsPanel.module.css";
 
 const api = () => window.songsApi;
@@ -61,19 +61,9 @@ export default function SongsPanel({ onSendToStage }) {
     return () => { cancelled = true; };
   }, []);
 
-  // Full-lyric search: blob covers title + artist + every label + every line,
-  // in native Tamil AND romanized Tanglish — mid-song fragments hit too.
-  const results = useMemo(() => {
-    const q = query.trim();
-    if (!q) return songs;
-    // Probe both the typed text and its romanization, so Tamil and
-    // Tanglish queries both hit the dual-script search blob.
-    const probes = [norm(q), norm(toRoman(q))].filter(Boolean);
-    return songs.filter((s) => {
-      const blob = songSearchBlob(s);
-      return probes.some((p) => blob.includes(p));
-    });
-  }, [songs, query]);
+  // Ranked phonetic search: title/artist + every section label and line,
+  // matched in Tamil or Tanglish, with spelling variants and small typos.
+  const results = useMemo(() => searchSongs(songs, query), [songs, query]);
 
   const openSong = (song) => {
     setSel(song);
@@ -146,17 +136,49 @@ export default function SongsPanel({ onSendToStage }) {
   const pasteLyrics = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) setForm((f) => ({ ...f, lyrics: f.lyrics ? `${f.lyrics}\n\n${text}` : text }));
+      if (text) onLyricsChange(form.lyrics ? `${form.lyrics}\n\n${text}` : text);
     } catch {
       setError("Clipboard is not available — paste manually.");
     }
   };
 
-  const webSearch = () => {
-    const q = query.trim() || sel?.title || form.title;
+  const webSearch = (engineId = engine, text) => {
+    const q = (text ?? (query.trim() || sel?.title || form.title || "")).trim();
     if (!q) return;
-    const eng = WEB_ENGINES.find((e) => e.id === engine) || WEB_ENGINES[0];
+    const eng = WEB_ENGINES.find((e) => e.id === engineId) || WEB_ENGINES[0];
     window.appApi?.openExternal(eng.url(q));
+  };
+
+  const openWebSearch = (engineId) => webSearch(engineId, query);
+
+  // Copy the exact search text and start a new song from it. If the user has
+  // already copied lyrics from their browser, prefill them into the form.
+  const copyAndNewSong = async () => {
+    const q = query.trim();
+    if (!q) return;
+    let clip = "";
+    try {
+      clip = (await navigator.clipboard.readText())?.trim() || "";
+    } catch {
+      // Clipboard read not available — still copy the search text below.
+    }
+    try {
+      await navigator.clipboard.writeText(q);
+    } catch {
+      // Copy failed silently; the title is still prefilled.
+    }
+    const lyrics = clip && clip !== q ? clip : "";
+    setView("new");
+    setSel(null);
+    // Title comes from the first lyric line (or from lyrics pasted later),
+    // never from the search text. The search text stays on the clipboard.
+    setForm({
+      title: lyrics ? firstLyricLine(lyrics) : "",
+      artist: "",
+      lyrics,
+    });
+    setTitleTouched(false);
+    setError("");
   };
 
   const sendSection = (song, section) => onSendToStage?.(song, section);
@@ -168,7 +190,7 @@ export default function SongsPanel({ onSendToStage }) {
           <div className={styles.searchRow}>
             <input
               className={styles.search}
-              placeholder="Search title or lyrics… (Tanglish ok)"
+              placeholder="Search title or lyrics — Tamil or Tanglish…"
               value={query}
               autoFocus
               onChange={(e) => setQuery(e.target.value)}
@@ -181,30 +203,41 @@ export default function SongsPanel({ onSendToStage }) {
             <select className={styles.engine} value={engine} onChange={(e) => setEngine(e.target.value)} title="Lyrics search engine">
               {WEB_ENGINES.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
-            <button className={styles.webBtn} onClick={webSearch} disabled={!query.trim() && !form.title.trim()} title="Opens the engine in your browser — copy the lyrics, then add a new song and paste them">
+            <button className={styles.webBtn} onClick={() => webSearch()} disabled={!query.trim() && !form.title.trim()} title="Opens the engine with the exact search text in your browser — copy the lyrics, then create a new song">
               Search web
             </button>
           </div>
           <div className={styles.list}>
             {results.length === 0 && (
               <div className={styles.empty}>
-                {songs.length === 0 ? "No songs yet — add one below." : "No matches."}
+                {songs.length === 0
+                  ? "No songs yet — add one below."
+                  : query.trim()
+                    ? `No song found for “${query.trim()}”.`
+                    : "No matches."}
+                {query.trim() && (
+                  <div className={styles.emptyActions}>
+                    <button className={styles.webBtn} onClick={() => openWebSearch("google")} title="Search the exact text above in Google">
+                      Search Google
+                    </button>
+                    <button className={styles.newBtn} onClick={copyAndNewSong} title="Copy the search text, open a new song with it as the title, and prefill lyrics copied from your browser">
+                      Copy &amp; new song
+                    </button>
+                  </div>
+                )}
               </div>
             )}
-            {results.map((s) => {
-              const m = query.trim() ? findMatch(s, query) : null;
-              return (
-                <button key={s.id} className={styles.songRow} onClick={() => openSong(s)}>
-                  <span className={styles.songTitle}>{s.title}</span>
-                  {s.artist && <span className={styles.songArtist}>{s.artist}</span>}
-                  {m && (
-                    <span className={styles.songMatch}>
-                      {m.section}: {m.line}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+            {results.map(({ song: s, match: m }) => (
+              <button key={s.id} className={styles.songRow} onClick={() => openSong(s)}>
+                <span className={styles.songTitle}>{s.title}</span>
+                {s.artist && <span className={styles.songArtist}>{s.artist}</span>}
+                {m && (
+                  <span className={styles.songMatch}>
+                    {m.section}: {m.line}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
           <button className={styles.newBtn} onClick={() => { setView("new"); setSel(null); setForm({ title: "", artist: "", lyrics: "" }); setTitleTouched(false); setError(""); }}>
             + New song

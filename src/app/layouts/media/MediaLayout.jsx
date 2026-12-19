@@ -444,7 +444,7 @@ export default function MediaLayout({ embedded = false }) {
 
         <div
           className={styles.colResize}
-          style={{ left: `calc(var(--spacing-md) + ${propsW}px - 4px)` }}
+          style={{ left: `calc(var(--spacing-md) + ${propsW}px)` }}
           onPointerDown={onPropsResizeDown}
           title="Drag to resize"
         />

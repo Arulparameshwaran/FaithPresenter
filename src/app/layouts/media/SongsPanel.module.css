@@ -138,6 +138,27 @@
   text-align: center;
 }
 
+.emptyActions {
+  display: flex;
+  justify-content: center;
+  gap: var(--spacing-xs);
+  margin-top: var(--spacing-sm);
+}
+
+.emptyActions .newBtn {
+  margin: 0;
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent);
+  color: var(--color-accent-text);
+  font-size: var(--font-size-xs);
+  padding: 4px 8px;
+}
+
+.emptyActions .newBtn:hover {
+  background: var(--color-accent);
+  color: #fff;
+}
+
 .newBtn {
   margin: var(--spacing-sm);
   background: var(--color-surface-3);

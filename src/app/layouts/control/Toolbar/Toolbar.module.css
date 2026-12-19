@@ -23,7 +23,7 @@
     height:14px;
     border-radius:4px;
     background:linear-gradient(135deg,var(--color-accent),#7c3aed);
-    box-shadow:0 0 10px rgba(59,130,246,0.55);
+    box-shadow:0 0 10px var(--color-accent-glow);
 }
 .brandName{
     color:var(--color-text);
@@ -53,7 +53,7 @@
 .wsTabActive{
     background:var(--color-accent);
     color:#fff;
-    box-shadow:0 1px 6px rgba(59,130,246,0.5);
+    box-shadow:0 1px 6px var(--color-accent-glow);
 }
 .spacer{
     flex:1;
@@ -87,9 +87,9 @@
     background:var(--color-standby);
 }
 .onAir[data-onair="true"]{
-    color:#fecaca;
+    color:var(--color-live-text);
     background:var(--color-live-soft);
-    border-color:rgba(239,68,68,0.45);
+    border-color:var(--color-live-border);
 }
 .onAir[data-onair="true"] .onAirDot{
     background:var(--color-live);

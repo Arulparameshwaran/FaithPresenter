@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMediaState, flatLayer, STAGE_W, STAGE_H } from "../../../shared/media";
 import StageLayer from "./StageLayer";
 import "../transitions.css";
@@ -284,13 +284,17 @@ export default function MediaStage({
 
   // Animated transition on Take / Clear (live composition only). The new
   // layer stack animates in over the outgoing stack, which stays mounted
-  // until the transition completes.
+  // until the transition completes. Layout effect: the swap must be applied
+  // in the same commit as the new layers, or the first frame paints the
+  // incoming stack un-animated and then the animation restarts over it
+  // (reads as a blink).
   const [swap, setSwap] = useState(null); // { layers, cls, dur }
   const prevSeq = useRef(null);
   const prevLayers = useRef(null);
   const fadeTimer = useRef(null);
+  const incomingRef = useRef(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const seq = comp?.takeSeq ?? 0;
     if (prevSeq.current === null) {
       prevSeq.current = seq;
@@ -325,6 +329,18 @@ export default function MediaStage({
     return () => clearTimeout(fadeTimer.current);
   }, [comp?.takeSeq, comp?.layers, composition, state?.transition]);
 
+  // A take landing mid-transition keeps the same animation class, so the
+  // browser would not restart the animation and the new stack would pop in
+  // un-animated. Toggling the inline animation off/on with a forced reflow
+  // restarts it — still in the layout phase, before anything is painted.
+  useLayoutEffect(() => {
+    const el = incomingRef.current;
+    if (!swap || !el) return;
+    el.style.animation = "none";
+    void el.offsetWidth;
+    el.style.animation = "";
+  }, [swap]);
+
   return (
     <div ref={wrapRef} className={styles.wrap}>
       <div
@@ -344,6 +360,7 @@ export default function MediaStage({
           </div>
         )}
         <div
+          ref={incomingRef}
           className={`${styles.takeIn} ${swap ? swap.cls : ""}`}
           style={swap ? { "--tr-dur": `${swap.dur}ms` } : undefined}
         >
