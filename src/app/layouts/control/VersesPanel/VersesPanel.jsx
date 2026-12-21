@@ -4,7 +4,7 @@ import { useBibleBrowser } from "../bibleBrowser";
 import { usePresenterState } from "../../../../shared/presenter";
 
 export default function VersesPanel() {
-  const { verses, chapterLoading, error, showVerse, translation, book, chapter } = useBibleBrowser();
+  const { verses, chapterLoading, error, showVerse, translation, book, chapter, bookName } = useBibleBrowser();
   const state = usePresenterState();
   const slide = state?.slide;
   const [query, setQuery] = useState("");
@@ -44,6 +44,7 @@ export default function VersesPanel() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           spellCheck={false}
+          aria-label="Filter verses"
         />
         <span className={styles.count} title="Verses shown / total">
           {filtered.length}/{verses.length}
@@ -62,7 +63,7 @@ export default function VersesPanel() {
           key={v.verse}
           className={`${styles.verse} ${isActive(v) ? styles.active : ""}`}
           onClick={() => showVerse(v)}
-          title="Click to show on display"
+          title={`Show ${bookName || book} ${chapter}:${v.verse} on display`}
         >
           <span className={styles.num}>{v.verse}</span>
           <span className={styles.text}>{v.text}</span>

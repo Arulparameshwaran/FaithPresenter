@@ -15,6 +15,11 @@
 .takeIn{
     position:absolute;
     inset:0;
+    /* Stacking context: per-layer z-indexes stay scoped inside each take
+       stack, so they can never paint above the edit overlay (z-index 5).
+       Both stacks share z-index 0 — DOM order keeps the incoming stack on
+       top of the outgoing one during a take transition. */
+    z-index:0;
 }
 .media{
     width:100%;
@@ -72,13 +77,19 @@
 .editBox{
     position:absolute;
     pointer-events:auto;
-    border:1.5px solid rgba(124,196,255,0.65);
-    background:rgba(124,196,255,0.05);
+    /* Invisible until hover/selected — the preview should look like the
+       program output, not a blue-tinted wireframe of every layer. */
+    border:2px solid transparent;
+    background:transparent;
     box-sizing:border-box;
+}
+.editBox:hover{
+    border-color:rgba(124,196,255,0.85);
 }
 .editBoxActive{
     border-color:#7cc4ff;
-    background:rgba(124,196,255,0.12);
+    background:transparent;
+    box-shadow:0 0 0 1px rgba(11,61,92,0.9),0 0 12px rgba(124,196,255,0.45);
 }
 .editTag{
     position:absolute;
@@ -92,6 +103,12 @@
     border-radius:3px 3px 0 0;
     white-space:nowrap;
     pointer-events:none;
+    opacity:0;
+    transition:opacity var(--transition-fast);
+}
+.editBox:hover .editTag,
+.editBoxActive .editTag{
+    opacity:1;
 }
 /* Large invisible hit area; only a small centered dot is painted, so the
    handles never cover the shot's content. */

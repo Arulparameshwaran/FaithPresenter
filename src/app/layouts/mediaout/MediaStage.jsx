@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMediaState, flatLayer, STAGE_W, STAGE_H } from "../../../shared/media";
 import StageLayer from "./StageLayer";
 import "../transitions.css";
@@ -31,10 +31,118 @@ function LayerStack({ layers, comp }) {
   return (
     <>
       {raws.map((raw, i) => (
-        <StageLayer key={raw.id} layer={flats[i]} layers={flats} raw={raw} comp={comp} />
+        <StageLayer
+          key={raw.id}
+          layer={flats[i]}
+          layers={flats}
+          raw={raw}
+          comp={comp}
+          zIndex={i}
+        />
       ))}
     </>
   );
+}
+
+const ABS_FILL = { position: "absolute", inset: 0 };
+
+/**
+ * "Did this layer change across a take" signature — runtime playback
+ * (playing/time/duration) is stripped so clock ticks don't count as edits.
+ */
+function layerSig(l) {
+  return JSON.stringify({
+    ...l,
+    shots: (l.shots || []).map((s) => {
+      const rest = { ...s };
+      delete rest.playback;
+      return rest;
+    }),
+  });
+}
+
+/**
+ * Take transition scoped to the layers that actually changed: unchanged
+ * layers stay mounted and never animate, a changed layer crossfades its old
+ * version out under the new one in the same z slot, added layers animate in,
+ * removed layers fade out. Each item is a full-stage wrapper carrying its
+ * own zIndex, so global layer ordering is preserved.
+ */
+function SwapStack({ prev, next, cls, dur, nonce, compName }) {
+  const flatsPrev = useMemo(() => (prev || []).map(flatLayer), [prev]);
+  const flatsNext = useMemo(() => (next || []).map(flatLayer), [next]);
+  const prevMap = useMemo(
+    () => new Map((prev || []).map((l, i) => [l.id, { raw: l, flat: flatsPrev[i], z: i }])),
+    [prev, flatsPrev]
+  );
+  const nextIds = useMemo(() => new Set((next || []).map((l) => l.id)), [next]);
+  const durStyle = { "--tr-dur": `${dur}ms` };
+  const hidden = (l) => l.visible === false || l.previewOff;
+  const items = [];
+
+  // Removed layers fade out at their previous stack position.
+  (prev || []).forEach((raw, i) => {
+    if (nextIds.has(raw.id) || hidden(raw)) return;
+    items.push(
+      <div
+        key={`out-${nonce}-${raw.id}`}
+        className="tr-fade-out"
+        style={{ ...ABS_FILL, zIndex: i, ...durStyle }}
+      >
+        <StageLayer layer={flatsPrev[i]} layers={flatsPrev} raw={raw} comp={compName} />
+      </div>
+    );
+  });
+
+  (next || []).forEach((raw, i) => {
+    const old = prevMap.get(raw.id);
+    const changed = !old || layerSig(old.raw) !== layerSig(raw);
+    // A layer that is hidden in the incoming comp leaves IMMEDIATELY — no
+    // fade-out ghost lingering on air (matches the old whole-stack rule).
+    if (hidden(raw)) return;
+    if (!changed) {
+      items.push(
+        <div key={raw.id} style={{ ...ABS_FILL, zIndex: i }}>
+          <StageLayer layer={flatsNext[i]} layers={flatsNext} raw={raw} comp={compName} />
+        </div>
+      );
+      return;
+    }
+    if (!old) {
+      // Added layer — animates in.
+      items.push(
+        <div
+          key={`in-${nonce}-${raw.id}`}
+          className={cls}
+          style={{ ...ABS_FILL, zIndex: i, ...durStyle }}
+        >
+          <StageLayer layer={flatsNext[i]} layers={flatsNext} raw={raw} comp={compName} />
+        </div>
+      );
+      return;
+    }
+    // Changed layer — old fades out under the new one, both in this z slot.
+    items.push(
+      <div key={raw.id} style={{ ...ABS_FILL, zIndex: i }}>
+        <div
+          key={`out-${nonce}-${raw.id}`}
+          className="tr-fade-out"
+          style={{ ...ABS_FILL, ...durStyle }}
+        >
+          <StageLayer layer={old.flat} layers={flatsPrev} raw={old.raw} comp={compName} />
+        </div>
+        <div
+          key={`in-${nonce}-${raw.id}`}
+          className={cls}
+          style={{ ...ABS_FILL, ...durStyle }}
+        >
+          <StageLayer layer={flatsNext[i]} layers={flatsNext} raw={raw} comp={compName} />
+        </div>
+      </div>
+    );
+  });
+
+  return <div className={styles.takeIn}>{items}</div>;
 }
 
 const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
@@ -163,7 +271,7 @@ function EditOverlay({ layers, scale, onPatchGeom, onSelectShot, selectedShot })
   // Resolve editable items: visible layers whose ACTIVE shot is a geometry type.
   const items = [];
   for (const l of layers) {
-    if (l.visible === false || l.previewOff) continue;
+    if (l.visible === false || l.previewOff || l.locked) continue;
     const shot = l.shots?.find((s) => s.id === l.activeShot) || l.shots?.[0];
     const type = shot?.type || l.type;
     if (!GEO_TYPES.has(type)) continue;
@@ -282,17 +390,16 @@ export default function MediaStage({
       ? `translate(-50%, -50%) scale(${sx}, ${sy})`
       : `translate(-50%, -50%) scale(${scale})`;
 
-  // Animated transition on Take / Clear (live composition only). The new
-  // layer stack animates in over the outgoing stack, which stays mounted
-  // until the transition completes. Layout effect: the swap must be applied
-  // in the same commit as the new layers, or the first frame paints the
-  // incoming stack un-animated and then the animation restarts over it
-  // (reads as a blink).
-  const [swap, setSwap] = useState(null); // { layers, cls, dur }
+  // Take transition (live composition only): diff the outgoing vs incoming
+  // layer stacks and animate ONLY the layers that changed — unchanged
+  // layers stay put instead of the whole screen fading/sliding at once.
+  // Layout effect: the swap must be applied in the same commit as the new
+  // layers, or the first frame paints the incoming stack un-animated.
+  const [swap, setSwap] = useState(null); // { prev, cls, dur, n }
+  const swapNonce = useRef(0);
   const prevSeq = useRef(null);
   const prevLayers = useRef(null);
   const fadeTimer = useRef(null);
-  const incomingRef = useRef(null);
 
   useLayoutEffect(() => {
     const seq = comp?.takeSeq ?? 0;
@@ -312,34 +419,23 @@ export default function MediaStage({
     const type = composition === "live" ? state?.transition?.type : "cut";
     const cls = TRANSITION_CLASS[type];
     const dur = state?.transition?.durationMs ?? 600;
-    // Layers hidden in the incoming comp must leave the screen IMMEDIATELY —
-    // don't keep them in the outgoing transition stack or they'd linger
-    // visibly on live until the transition finishes.
     const incoming = comp?.layers || [];
-    const hiddenIds = new Set(
-      incoming.filter((l) => l.visible === false || l.previewOff).map((l) => l.id)
-    );
-    const outgoing = (old || []).filter((l) => !hiddenIds.has(l.id));
-    if (cls && outgoing.length > 0) {
-      setSwap({ layers: outgoing, cls, dur });
+    // Skip the transition entirely when nothing visible changed.
+    const oldById = new Map((old || []).map((l) => [l.id, l]));
+    const nextIds = new Set(incoming.map((l) => l.id));
+    const anyChange =
+      incoming.some((l) => {
+        const o = oldById.get(l.id);
+        return !o || layerSig(o) !== layerSig(l);
+      }) || (old || []).some((l) => !nextIds.has(l.id));
+    if (cls && anyChange) {
+      setSwap({ prev: old || [], cls, dur, n: ++swapNonce.current });
       fadeTimer.current = setTimeout(() => setSwap(null), dur + 80);
     } else {
       setSwap(null);
     }
     return () => clearTimeout(fadeTimer.current);
   }, [comp?.takeSeq, comp?.layers, composition, state?.transition]);
-
-  // A take landing mid-transition keeps the same animation class, so the
-  // browser would not restart the animation and the new stack would pop in
-  // un-animated. Toggling the inline animation off/on with a forced reflow
-  // restarts it — still in the layout phase, before anything is painted.
-  useLayoutEffect(() => {
-    const el = incomingRef.current;
-    if (!swap || !el) return;
-    el.style.animation = "none";
-    void el.offsetWidth;
-    el.style.animation = "";
-  }, [swap]);
 
   return (
     <div ref={wrapRef} className={styles.wrap}>
@@ -351,21 +447,20 @@ export default function MediaStage({
           transform,
         }}
       >
-        {swap && (
-          <div
-            className={`${styles.takeIn} tr-fade-out`}
-            style={{ "--tr-dur": `${swap.dur}ms` }}
-          >
-            <LayerStack layers={swap.layers} comp={composition} />
+        {swap ? (
+          <SwapStack
+            prev={swap.prev}
+            next={comp?.layers || []}
+            cls={swap.cls}
+            dur={swap.dur}
+            nonce={swap.n}
+            compName={composition}
+          />
+        ) : (
+          <div className={styles.takeIn}>
+            <LayerStack layers={comp?.layers} comp={composition} />
           </div>
         )}
-        <div
-          ref={incomingRef}
-          className={`${styles.takeIn} ${swap ? swap.cls : ""}`}
-          style={swap ? { "--tr-dur": `${swap.dur}ms` } : undefined}
-        >
-          <LayerStack layers={comp?.layers} comp={composition} />
-        </div>
         {editable && (
           <EditOverlay
             layers={comp?.layers || []}

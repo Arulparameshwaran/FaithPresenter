@@ -10,6 +10,24 @@ const WEB_ENGINES = [
   { id: "genius", label: "Genius", url: (q) => `https://genius.com/search?q=${encodeURIComponent(q)}` },
 ];
 
+function Icon({ d, size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+const ICON_X = "M18 6 6 18M6 6l12 12";
+const ICON_BACK = "M12 19l-7-7 7-7M19 12H5";
+const ICON_EDIT =
+  "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.706l-1.321 4.066a.5.5 0 0 0 .616.617l4.066-1.321a2 2 0 0 0 .706-.5zM7.5 12.5l4 4M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z";
+const ICON_TRASH =
+  "M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6";
+const ICON_PLUS = "M5 12h14M12 5v14";
+
 // A stanza becomes a section when its first line is a known label
 // ("Verse 2", "Chorus:", "Pre-Chorus", "பாடல்"…) or a short "Label:" line.
 const LABEL_RE = /^(verse|chorus|refrain|bridge|pre-?chorus|post-?chorus|intro|outro|interlude|tag|hook|instrumental|பாடல்)/i;
@@ -34,7 +52,7 @@ function parseSections(lyrics) {
   }).filter((s) => s.lines.length > 0);
 }
 
-export default function SongsPanel({ onSendToStage }) {
+export default function SongsPanel({ onSendToStage, layers = [] }) {
   const [songs, setSongs] = useState([]);
   const [query, setQuery] = useState("");
   const [view, setView] = useState("list"); // list | detail | new
@@ -44,6 +62,14 @@ export default function SongsPanel({ onSendToStage }) {
   const [titleTouched, setTitleTouched] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // Guided "Add song" flow: every send asks which Preview layer, a new
+  // layer asks its stack position, and an existing layer asks append vs
+  // overwrite (the overwrite/append choice can be remembered per session).
+  const [sendReq, setSendReq] = useState(null); // { song, section }
+  const [dlgStep, setDlgStep] = useState("layer"); // layer | position | mode
+  const [dlgLayer, setDlgLayer] = useState(null);
+  const [dontAsk, setDontAsk] = useState(false);
+  const [rememberMode, setRememberMode] = useState(null); // append | replaceText
 
   const reload = async () => {
     try {
@@ -59,6 +85,20 @@ export default function SongsPanel({ onSendToStage }) {
       .then((list) => { if (!cancelled) setSongs(list || []); })
       .catch(() => {});
     return () => { cancelled = true; };
+  }, []);
+
+  // Lyrics sent from the in-app search popup's "Send lyrics" button —
+  // open the new-song form prefilled (title auto-fills from first line).
+  useEffect(() => {
+    const off = window.songsApi?.onImportLyrics?.((text) => {
+      if (!text) return;
+      setView("new");
+      setSel(null);
+      setForm({ title: "", artist: "", lyrics: text });
+      setTitleTouched(false);
+      setError("");
+    });
+    return () => off?.();
   }, []);
 
   // Ranked phonetic search: title/artist + every section label and line,
@@ -146,7 +186,8 @@ export default function SongsPanel({ onSendToStage }) {
     const q = (text ?? (query.trim() || sel?.title || form.title || "")).trim();
     if (!q) return;
     const eng = WEB_ENGINES.find((e) => e.id === engineId) || WEB_ENGINES[0];
-    window.appApi?.openExternal(eng.url(q));
+    window.appApi?.openSongSearch?.(eng.url(q)) ??
+      window.appApi?.openExternal?.(eng.url(q));
   };
 
   const openWebSearch = (engineId) => webSearch(engineId, query);
@@ -181,7 +222,63 @@ export default function SongsPanel({ onSendToStage }) {
     setError("");
   };
 
-  const sendSection = (song, section) => onSendToStage?.(song, section);
+  // Position choices for a new layer, listed deck order (top first).
+  // `layers` is the preview stack ordered bottom -> top; addEmptyLayer's
+  // index counts from the bottom (0 = bottom, layers.length = top). Gap k
+  // sits below layers[k], so it is labelled "Below <that layer>".
+  const positionOptions = useMemo(() => {
+    const L = layers || [];
+    const opts = [];
+    if (L.length > 0) {
+      opts.push({ index: L.length, label: `Above "${L[L.length - 1].name || "Untitled"}"` });
+    }
+    for (let k = L.length - 1; k >= 1; k--) {
+      opts.push({ index: k, label: `Below "${L[k].name || "Untitled"}"` });
+    }
+    opts.push({ index: 0, label: "Bottom" });
+    return opts;
+  }, [layers]);
+
+  const layerName = (l) => l?.name?.trim() || "Untitled";
+
+  const openSend = (song, section) => {
+    setSendReq({ song, section });
+    setDlgStep("layer");
+    setDlgLayer(null);
+    setDontAsk(false);
+  };
+
+  const closeSend = () => setSendReq(null);
+
+  const finishSend = (dest) => {
+    const req = sendReq;
+    closeSend();
+    if (req) onSendToStage?.(req.song, req.section, dest);
+  };
+
+  const pickLayer = (layer) => {
+    if (rememberMode) {
+      finishSend({ kind: "layer", layerId: layer.id, mode: rememberMode });
+      return;
+    }
+    setDlgLayer(layer);
+    setDlgStep("mode");
+  };
+
+  const pickMode = (mode) => {
+    if (dontAsk) setRememberMode(mode);
+    finishSend({ kind: "layer", layerId: dlgLayer.id, mode });
+  };
+
+  // Escape closes the dialog without changes.
+  useEffect(() => {
+    if (!sendReq) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") closeSend();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sendReq]);
 
   return (
     <div className={styles.panel}>
@@ -196,14 +293,16 @@ export default function SongsPanel({ onSendToStage }) {
               onChange={(e) => setQuery(e.target.value)}
             />
             {query && (
-              <button className={styles.iconBtn} onClick={() => setQuery("")} title="Clear">×</button>
+              <button className={styles.iconBtn} onClick={() => setQuery("")} title="Clear search">
+                <Icon d={ICON_X} />
+              </button>
             )}
           </div>
           <div className={styles.webRow}>
             <select className={styles.engine} value={engine} onChange={(e) => setEngine(e.target.value)} title="Lyrics search engine">
               {WEB_ENGINES.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
-            <button className={styles.webBtn} onClick={() => webSearch()} disabled={!query.trim() && !form.title.trim()} title="Opens the engine with the exact search text in your browser — copy the lyrics, then create a new song">
+            <button className={styles.webBtn} onClick={() => webSearch()} disabled={!query.trim() && !form.title.trim()} title="Opens the built-in search window with the exact search text — select lyrics there and click “Send lyrics”, or copy them and paste below">
               Search web
             </button>
           </div>
@@ -217,7 +316,7 @@ export default function SongsPanel({ onSendToStage }) {
                     : "No matches."}
                 {query.trim() && (
                   <div className={styles.emptyActions}>
-                    <button className={styles.webBtn} onClick={() => openWebSearch("google")} title="Search the exact text above in Google">
+                    <button className={styles.webBtn} onClick={() => openWebSearch("google")} title="Search the exact text above in the built-in window">
                       Search Google
                     </button>
                     <button className={styles.newBtn} onClick={copyAndNewSong} title="Copy the search text, open a new song with it as the title, and prefill lyrics copied from your browser">
@@ -230,7 +329,17 @@ export default function SongsPanel({ onSendToStage }) {
             {results.map(({ song: s, match: m }) => (
               <button key={s.id} className={styles.songRow} onClick={() => openSong(s)}>
                 <span className={styles.songTitle}>{s.title}</span>
-                {s.artist && <span className={styles.songArtist}>{s.artist}</span>}
+                <span className={styles.songMeta}>
+                  {s.artist ? (
+                    <>
+                      <span className={styles.songArtist}>{s.artist}</span>
+                      <span className={styles.songDivider} aria-hidden="true">·</span>
+                    </>
+                  ) : null}
+                  <span className={styles.songCount}>
+                    {s.sections?.length || 0} section{s.sections?.length === 1 ? "" : "s"}
+                  </span>
+                </span>
                 {m && (
                   <span className={styles.songMatch}>
                     {m.section}: {m.line}
@@ -240,7 +349,8 @@ export default function SongsPanel({ onSendToStage }) {
             ))}
           </div>
           <button className={styles.newBtn} onClick={() => { setView("new"); setSel(null); setForm({ title: "", artist: "", lyrics: "" }); setTitleTouched(false); setError(""); }}>
-            + New song
+            <Icon d={ICON_PLUS} size={12} />
+            New song
           </button>
         </>
       )}
@@ -248,18 +358,24 @@ export default function SongsPanel({ onSendToStage }) {
       {view === "detail" && sel && (
         <div className={styles.detail}>
           <div className={styles.detailHead}>
-            <button className={styles.backBtn} onClick={() => setView("list")} title="Back to list">‹</button>
+            <button className={styles.backBtn} onClick={() => setView("list")} title="Back to list">
+              <Icon d={ICON_BACK} />
+            </button>
             <div className={styles.detailTitleWrap}>
               <div className={styles.detailTitle}>{sel.title}</div>
               {sel.artist && <div className={styles.songArtist}>{sel.artist}</div>}
             </div>
           </div>
           <div className={styles.detailActions}>
-            <button className={styles.sendAll} onClick={() => sendSection(sel, null)} title="Add every section to Preview as text shots">
+            <button className={styles.sendAll} onClick={() => openSend(sel, null)} title="Add every section to Preview as text shots">
               Add all sections
             </button>
-            <button className={styles.iconBtn} onClick={() => { setSel(sel); setForm({ title: sel.title, artist: sel.artist || "", lyrics: sel.sections.map((s) => [s.label, ...s.lines].join("\n")).join("\n\n") }); setTitleTouched(!!sel.title); setView("new"); setError(""); }} title="Edit song">✎</button>
-            <button className={styles.iconBtn} onClick={removeSong} title="Delete song">🗑</button>
+            <button className={styles.iconBtn} onClick={() => { setSel(sel); setForm({ title: sel.title, artist: sel.artist || "", lyrics: sel.sections.map((s) => [s.label, ...s.lines].join("\n")).join("\n\n") }); setTitleTouched(!!sel.title); setView("new"); setError(""); }} title="Edit song">
+              <Icon d={ICON_EDIT} />
+            </button>
+            <button className={styles.iconBtn} onClick={removeSong} title="Delete song">
+              <Icon d={ICON_TRASH} />
+            </button>
           </div>
           <div className={styles.sections}>
             {sel.sections.map((s, i) => (
@@ -268,10 +384,11 @@ export default function SongsPanel({ onSendToStage }) {
                   <span className={styles.sectionLabel}>{s.label}</span>
                   <button
                     className={styles.sendBtn}
-                    onClick={() => sendSection(sel, s)}
+                    onClick={() => openSend(sel, s)}
                     title={`Add "${s.label}" to Preview as a text shot`}
                   >
-                    + Shot
+                    <Icon d={ICON_PLUS} size={10} />
+                    Shot
                   </button>
                 </div>
                 <div className={styles.sectionLines}>
@@ -286,7 +403,9 @@ export default function SongsPanel({ onSendToStage }) {
       {view === "new" && (
         <div className={styles.form}>
           <div className={styles.detailHead}>
-            <button className={styles.backBtn} onClick={() => setView(sel ? "detail" : "list")} title="Back">‹</button>
+            <button className={styles.backBtn} onClick={() => setView(sel ? "detail" : "list")} title="Back">
+              <Icon d={ICON_BACK} />
+            </button>
             <div className={styles.detailTitle}>{sel ? "Edit song" : "New song"}</div>
           </div>
           <input
@@ -315,6 +434,84 @@ export default function SongsPanel({ onSendToStage }) {
           <button className={styles.saveBtn} disabled={busy} onClick={saveSong}>
             {busy ? "Saving…" : sel ? "Save changes" : "Save song"}
           </button>
+        </div>
+      )}
+
+      {sendReq && (
+        <div
+          className={styles.overlay}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeSend();
+          }}
+        >
+          <div className={styles.dialog} role="dialog" aria-modal="true" aria-label="Add song to Preview">
+            {dlgStep === "layer" && (
+              <>
+                <div className={styles.dialogTitle}>Which layer?</div>
+                <div className={styles.dialogSub}>{sendReq.song.title}</div>
+                <div className={styles.optList}>
+                  <button className={styles.optBtn} onClick={() => { setDlgLayer(null); setDlgStep("position"); }}>
+                    <span className={styles.optName}>New layer</span>
+                    <span className={styles.optMeta}>create a track for these lyrics</span>
+                  </button>
+                  {[...(layers || [])].reverse().map((l) => (
+                    <button key={l.id} className={styles.optBtn} onClick={() => pickLayer(l)}>
+                      <span className={styles.optName}>{layerName(l)}</span>
+                      <span className={styles.optMeta}>
+                        {(l.shots?.length || 0)} shot{(l.shots?.length || 0) === 1 ? "" : "s"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {dlgStep === "position" && (
+              <>
+                <div className={styles.dialogTitle}>New layer position</div>
+                <div className={styles.dialogSub}>{sendReq.song.title}</div>
+                <div className={styles.optList}>
+                  {positionOptions.map((o) => (
+                    <button
+                      key={o.index}
+                      className={styles.optBtn}
+                      onClick={() => finishSend({ kind: "new", index: o.index, name: sendReq.song.title })}
+                    >
+                      <span className={styles.optName}>{o.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {dlgStep === "mode" && dlgLayer && (
+              <>
+                <div className={styles.dialogTitle}>Into “{layerName(dlgLayer)}”</div>
+                <div className={styles.dialogSub}>What happens to existing text shots?</div>
+                <div className={styles.optList}>
+                  <button className={styles.optBtn} onClick={() => pickMode("replaceText")}>
+                    <span className={styles.optName}>Overwrite text shots</span>
+                    <span className={styles.optMeta}>remove this layer's text shots, then add lyrics</span>
+                  </button>
+                  <button className={styles.optBtn} onClick={() => pickMode("append")}>
+                    <span className={styles.optName}>Add as new shots</span>
+                    <span className={styles.optMeta}>keep the shots already there</span>
+                  </button>
+                </div>
+                <label className={styles.checkRow}>
+                  <input type="checkbox" checked={dontAsk} onChange={(e) => setDontAsk(e.target.checked)} />
+                  Don't ask again
+                </label>
+              </>
+            )}
+
+            <div className={styles.dialogActions}>
+              {dlgStep !== "layer" && (
+                <button className={styles.dialogBtn} onClick={() => setDlgStep("layer")}>Back</button>
+              )}
+              <button className={styles.dialogBtn} onClick={closeSend}>Cancel</button>
+            </div>
+          </div>
         </div>
       )}
     </div>

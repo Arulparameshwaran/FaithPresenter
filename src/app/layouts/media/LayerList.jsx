@@ -2,19 +2,27 @@ import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mediaUrl } from "../../../shared/media";
 import { outlineShadow } from "../mediaout/textUtils";
+import { AUDIO_TYPES } from "./shotConsts";
 import styles from "./MediaLayout.module.css";
 
-const TYPE_ICON = { image: "IMG", video: "VID", text: "TXT", audio: "AUD", camera: "CAM", mic: "MIC", crowd: "CWD", ppt: "PPT" };
 const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera", "crowd", "ppt"]);
-const SHOT_TYPES = [
-  ["image", "IMG"],
-  ["video", "VID"],
-  ["text", "TXT"],
-  ["audio", "AUD"],
-  ["camera", "CAM"],
-  ["mic", "MIC"],
-  ["crowd", "CWD"],
-  ["ppt", "PPT"],
+
+// Wirecast-style grouped "+ Shot" menu.
+const SHOT_GROUPS = [
+  ["Capture", [
+    ["camera", "Camera"],
+    ["mic", "Microphone"],
+  ]],
+  ["Media", [
+    ["image", "Image"],
+    ["video", "Video"],
+    ["audio", "Audio"],
+    ["ppt", "PowerPoint"],
+  ]],
+  ["Graphics", [
+    ["text", "Text"],
+    ["crowd", "Crowd (clap)"],
+  ]],
 ];
 const SHOT_TYPE_NAMES = {
   image: "Image",
@@ -26,6 +34,104 @@ const SHOT_TYPE_NAMES = {
   crowd: "Crowd (clap)",
   ppt: "PowerPoint",
 };
+
+/** Small stroke icon per shot type (Wirecast shot-card identity). */
+function TypeIcon({ type, size = 14 }) {
+  const p = {
+    width: size,
+    height: size,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 2,
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    "aria-hidden": true,
+  };
+  switch (type) {
+    case "image":
+      return (
+        <svg {...p}>
+          <rect x="3" y="4" width="18" height="16" rx="2" />
+          <circle cx="9" cy="10" r="1.6" />
+          <path d="m4 18 5-5 3 3 4-4 4 4" />
+        </svg>
+      );
+    case "video":
+      return (
+        <svg {...p}>
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+          <path d="m10 9 5 3-5 3z" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case "text":
+      return (
+        <svg {...p}>
+          <path d="M5 6V4h14v2M12 4v16M9 20h6" />
+        </svg>
+      );
+    case "audio":
+      return (
+        <svg {...p}>
+          <path d="M9 18V5l12-2v13" />
+          <circle cx="6" cy="18" r="3" />
+          <circle cx="18" cy="16" r="3" />
+        </svg>
+      );
+    case "camera":
+      return (
+        <svg {...p}>
+          <rect x="3" y="7" width="18" height="13" rx="2" />
+          <path d="M8 7l1.5-2.5h5L16 7" />
+          <circle cx="12" cy="13.5" r="3.5" />
+        </svg>
+      );
+    case "mic":
+      return (
+        <svg {...p}>
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+        </svg>
+      );
+    case "crowd":
+      return (
+        <svg {...p}>
+          <path d="M8 11V6a1.5 1.5 0 0 1 3 0v4M11 10V4a1.5 1.5 0 0 1 3 0v6M14 11V6a1.5 1.5 0 0 1 3 0v5" />
+          <path d="M7 11a2 2 0 0 0-4 0v3a7 7 0 0 0 14 0v-1" />
+          <path d="M17 11a2 2 0 0 1 4 0v1" />
+        </svg>
+      );
+    case "ppt":
+      return (
+        <svg {...p}>
+          <rect x="3" y="4" width="18" height="12" rx="2" />
+          <path d="M12 16v4M8 20h8" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...p}>
+          <circle cx="12" cy="12" r="9" />
+        </svg>
+      );
+  }
+}
+
+function SpeakerIcon({ muted, size = 12 }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M11 5 6 9H2v6h4l5 4z" fill={muted ? "none" : "currentColor"} />
+      {muted ? (
+        <>
+          <line x1="22" y1="9" x2="16" y2="15" />
+          <line x1="16" y1="9" x2="22" y2="15" />
+        </>
+      ) : (
+        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+      )}
+    </svg>
+  );
+}
 
 /** Lyric lines for a text shot: plain text lines, or LRC cues with tags stripped. */
 function textLines(shot) {
@@ -193,20 +299,12 @@ function ShotThumb({ shot, layer }) {
   if (shot.type === "text") {
     return <TextShotThumb shot={shot} layer={layer} />;
   }
-  return <span className={styles.shotIcon}>{TYPE_ICON[shot.type] || "?"}</span>;
+  return (
+    <span className={styles.shotIcon} data-type={shot.type}>
+      <TypeIcon type={shot.type} size={30} />
+    </span>
+  );
 }
-
-/** 9-position dock presets + full frame, written as shot geometry %. */
-const GEOM_PRESETS = [
-  ["Full", { x: 0, y: 0, w: 100, h: 100 }],
-  ["Top", { x: 0, y: 0, w: 100, h: 33.33 }],
-  ["Center", { x: 0, y: 33.33, w: 100, h: 33.34 }],
-  ["Bottom", { x: 0, y: 66.67, w: 100, h: 33.33 }],
-  ["Top L", { x: 0, y: 0, w: 50, h: 50 }],
-  ["Top R", { x: 50, y: 0, w: 50, h: 50 }],
-  ["Bot L", { x: 0, y: 50, w: 50, h: 50 }],
-  ["Bot R", { x: 50, y: 50, w: 50, h: 50 }],
-];
 
 function LayerSettingsBar({ layer, layerIndex, layerCount, onPatchLayer, onPatchShot, onRemoveLayer, onDuplicateLayer, onMoveLayer }) {
   // Position/size lives on the ACTIVE shot now — the layer track no longer
@@ -217,10 +315,9 @@ function LayerSettingsBar({ layer, layerIndex, layerCount, onPatchLayer, onPatch
   const patchGeom = (patch) =>
     geoShot && onPatchShot?.(layer.id, geoShot.id, { geom: { ...g, ...patch } });
   return (
-    <div className={styles.layerSettingsBar}>
+    <div className={styles.layerMenuBody}>
       <input
         className={styles.textInput}
-        style={{ maxWidth: 180 }}
         value={layer.name || ""}
         placeholder="Layer name"
         onChange={(e) => onPatchLayer(layer.id, { name: e.target.value })}
@@ -239,8 +336,7 @@ function LayerSettingsBar({ layer, layerIndex, layerCount, onPatchLayer, onPatch
         <span className={styles.mono}>{Math.round((layer.opacity ?? 1) * 100)}%</span>
       </label>
       {geoShot ? (
-        <>
-          <div className={styles.geomGrid} title={`Position of "${geoShot.name || "active shot"}"`}>
+        <div className={styles.geomGrid} title={`Position of "${geoShot.name || "active shot"}"`}>
             {(["x", "y", "w", "h"]).map((k) => (
               <label key={k} className={styles.geomCell}>
                 <span>{k.toUpperCase()}</span>
@@ -256,19 +352,7 @@ function LayerSettingsBar({ layer, layerIndex, layerCount, onPatchLayer, onPatch
                 />
               </label>
             ))}
-          </div>
-          <div className={styles.presetRow} title="Position presets — snap the active shot's box">
-            {GEOM_PRESETS.map(([label, geom]) => (
-              <button
-                key={label}
-                className={styles.miniBtn}
-                onClick={() => patchGeom(geom)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </>
+        </div>
       ) : (
         <span className={styles.mono} title="Add a visual shot (image/video/text/camera) to position it">
           position: per-shot
@@ -301,6 +385,7 @@ function LayerBand({
   onMoveLayer,
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsPos, setSettingsPos] = useState(null); // { left, bottom } viewport coords
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerPos, setPickerPos] = useState(null); // { left, bottom } viewport coords
   const [dragId, setDragId] = useState(null); // shot id being dragged
@@ -308,6 +393,7 @@ function LayerBand({
   const shots = layer.shots || [];
   const hidden = layer.visible === false;
   const offScreen = !!layer.previewOff;
+  const locked = !!layer.locked;
 
   const pickShotType = async (type) => {
     setPickerOpen(false);
@@ -347,7 +433,7 @@ function LayerBand({
   };
 
   return (
-    <div className={`${styles.band} ${hidden ? styles.bandHidden : ""} ${offScreen ? styles.bandOff : ""}`}>
+    <div className={`${styles.band} ${hidden ? styles.bandHidden : ""} ${offScreen ? styles.bandOff : ""} ${locked ? styles.bandLocked : ""}`}>
       <div className={styles.bandMain}>
         <div
           className={styles.bandMeta}
@@ -356,11 +442,19 @@ function LayerBand({
         >
           <span className={styles.bandBadge}>L{layerCount - layerIndex}</span>
           <span className={styles.bandName}>
+            {locked && <span title="Locked">🔒</span>}
             {layer.name || layer.type}
             {offScreen && <span className={styles.bandOffTag}>OFF</span>}
             <span className={styles.bandCount}>{shots.length}</span>
           </span>
           <span className={styles.bandBtns} onClick={(e) => e.stopPropagation()}>
+            <button
+              title={locked ? "Unlock layer" : "Lock layer (no shot edits/drag)"}
+              className={locked ? styles.miniBtnActive : ""}
+              onClick={() => onPatchLayer(layer.id, { locked: !locked })}
+            >
+              {locked ? "🔒" : "🔓"}
+            </button>
             <button
               title={offScreen ? "Show layer on screen" : "Remove layer from screen"}
               className={offScreen ? styles.bandOffBtn : ""}
@@ -370,14 +464,25 @@ function LayerBand({
             </button>
             <button
               title={hidden ? "Show layer" : "Hide layer"}
-              onClick={() => onPatchLayer(layer.id, { visible: !hidden })}
+              onClick={() => onPatchLayer(layer.id, { visible: hidden })}
             >
               {hidden ? "○" : "●"}
             </button>
             <button
               title={settingsOpen ? "Close layer settings" : "Layer settings"}
               className={settingsOpen ? styles.miniBtnActive : ""}
-              onClick={() => setSettingsOpen((v) => !v)}
+              onClick={(e) => {
+                if (settingsOpen) {
+                  setSettingsOpen(false);
+                  return;
+                }
+                const r = e.currentTarget.getBoundingClientRect();
+                setSettingsPos({
+                  left: Math.max(4, Math.min(r.left, window.innerWidth - 340)),
+                  bottom: window.innerHeight - r.top + 4,
+                });
+                setSettingsOpen(true);
+              }}
             >
               ⚙
             </button>
@@ -411,11 +516,12 @@ function LayerBand({
             const active = s.id === layer.activeShot;
             const selected = selShot?.layerId === layer.id && selShot?.shotId === s.id;
             const hint = dropHint?.id === s.id ? dropHint.side : null;
+            const audioCapable = AUDIO_TYPES.has(s.type);
             return (
               <div
                 key={s.id}
-                className={`${styles.shotChip} ${active ? styles.shotChipActive : ""} ${selected ? styles.shotChipSel : ""} ${dragId === s.id ? styles.shotChipDragging : ""} ${hint === "before" ? styles.shotChipDropBefore : ""} ${hint === "after" ? styles.shotChipDropAfter : ""}`}
-                draggable
+                className={`${styles.shotChip} ${active ? styles.shotChipActive : ""} ${selected ? styles.shotChipSel : ""} ${dragId === s.id ? styles.shotChipDragging : ""} ${hint === "before" ? styles.shotChipDropBefore : ""} ${hint === "after" ? styles.shotChipDropAfter : ""} ${s.muted ? styles.shotChipMuted : ""}`}
+                draggable={!locked}
                 onDragStart={(e) => shotDragStart(e, s)}
                 onDragEnd={shotDragEnd}
                 onDragOver={(e) => {
@@ -438,7 +544,22 @@ function LayerBand({
               >
                 <div className={styles.shotChipPrev}>
                   <ShotThumb shot={s} layer={layer} />
-                  <span className={styles.shotChipDot}>{active ? "●" : ""}</span>
+                  <span className={styles.shotChipDot} data-on={active || undefined} title={active ? "Active shot" : ""}>
+                    {active ? "●" : ""}
+                  </span>
+                  {audioCapable && (
+                    <button
+                      className={`${styles.shotChipMute} ${s.muted ? styles.shotChipMuteOn : ""}`}
+                      title={s.muted ? "Unmute shot audio" : "Mute shot audio"}
+                      aria-label={s.muted ? "Unmute shot audio" : "Mute shot audio"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onPatchShot?.(layer.id, s.id, { muted: !s.muted });
+                      }}
+                    >
+                      <SpeakerIcon muted={!!s.muted} />
+                    </button>
+                  )}
                   <span className={styles.shotChipBtns} onClick={(e) => e.stopPropagation()}>
                     <button title="Duplicate shot" onClick={() => onDuplicateShot(layer.id, s.id)}>⧉</button>
                     <button title="Delete shot" onClick={() => onRemoveShot(layer.id, s.id)}>✕</button>
@@ -453,7 +574,8 @@ function LayerBand({
           <div className={styles.addShotWrap}>
             <button
               className={styles.addShotBtn}
-              title="Add shot to this layer"
+              title={locked ? "Layer is locked" : "Add shot to this layer"}
+              disabled={locked}
               onClick={(e) => {
                 if (pickerOpen) {
                   setPickerOpen(false);
@@ -474,14 +596,20 @@ function LayerBand({
                 <>
                   <div className={styles.menuBackdrop} onClick={() => setPickerOpen(false)} />
                   <div className={styles.typeMenu} style={pickerPos || {}}>
-                    {SHOT_TYPES.map(([type, label]) => (
-                      <button
-                        key={type}
-                        className={styles.typeMenuItem}
-                        onClick={() => pickShotType(type)}
-                      >
-                        {SHOT_TYPE_NAMES[type] || label}
-                      </button>
+                    {SHOT_GROUPS.map(([group, items]) => (
+                      <div key={group} className={styles.typeMenuGroup}>
+                        <div className={styles.typeMenuHead}>{group}</div>
+                        {items.map(([type, label]) => (
+                          <button
+                            key={type}
+                            className={styles.typeMenuItem}
+                            onClick={() => pickShotType(type)}
+                          >
+                            <TypeIcon type={type} size={13} />
+                            {SHOT_TYPE_NAMES[type] || label}
+                          </button>
+                        ))}
+                      </div>
                     ))}
                   </div>
                 </>,
@@ -491,18 +619,25 @@ function LayerBand({
         </div>
       </div>
 
-      {settingsOpen && (
-        <LayerSettingsBar
-          layer={layer}
-          layerIndex={layerIndex}
-          layerCount={layerCount}
-          onPatchLayer={onPatchLayer}
-          onPatchShot={onPatchShot}
-          onRemoveLayer={onRemoveLayer}
-          onDuplicateLayer={onDuplicateLayer}
-          onMoveLayer={onMoveLayer}
-        />
-      )}
+      {settingsOpen &&
+        createPortal(
+          <>
+            <div className={styles.menuBackdrop} onClick={() => setSettingsOpen(false)} />
+            <div className={styles.layerMenu} style={settingsPos || {}}>
+              <LayerSettingsBar
+                layer={layer}
+                layerIndex={layerIndex}
+                layerCount={layerCount}
+                onPatchLayer={onPatchLayer}
+                onPatchShot={onPatchShot}
+                onRemoveLayer={onRemoveLayer}
+                onDuplicateLayer={onDuplicateLayer}
+                onMoveLayer={onMoveLayer}
+              />
+            </div>
+          </>,
+          document.body
+        )}
     </div>
   );
 }

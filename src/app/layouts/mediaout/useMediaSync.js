@@ -43,8 +43,17 @@ export function useMediaSync(ref, layer) {
 
   useEffect(() => {
     const el = ref.current;
-    if (el instanceof HTMLMediaElement) el.loop = !!playback?.loop;
-  }, [playback?.loop, ref]);
+    if (el instanceof HTMLMediaElement) {
+      // Native loop only for full-file loops — in/out ranges and onEnd
+      // "loop" wrap inside the engine's [in,out] window instead, and the
+      // clock reports pull this element back to the in point on each wrap.
+      const ranged =
+        (playback?.in ?? 0) > 0 ||
+        (playback?.out ?? 0) > 0 ||
+        layer?.onEnd === "loop";
+      el.loop = !!playback?.loop && !ranged;
+    }
+  }, [playback?.loop, playback?.in, playback?.out, layer?.onEnd, ref]);
 
   useEffect(() => {
     const el = ref.current;

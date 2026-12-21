@@ -9,18 +9,111 @@ const SEEK_TOLERANCE = 0.6; // engine is the clock master — only real seeks ex
 
 const key = (comp, id) => `${comp}:${id}`;
 const chanId = (comp, id) => `L:${comp}:${id}`;
+const camAudioChan = (comp, id) => `L:${comp}:${id}:audio`;
+
+// Audio-producing shot kinds that capture via getUserMedia (no element clock).
+const CAPTURE_KINDS = new Set(["mic", "camAudio"]);
+
+/**
+ * Ref-counted getUserMedia cache. Multiple shots/compositions pointing at
+ * the same device + processing constraints share ONE MediaStream instead
+ * of failing or double-opening the device. The stream's tracks are stopped
+ * only when the last user releases it.
+ */
+const captureCache = new Map(); // capKey -> { stream, promise, users:Set }
+
+function acquireCapture(capKey, constraints) {
+  let slot = captureCache.get(capKey);
+  if (!slot) {
+    slot = { stream: null, promise: null, users: new Set() };
+    captureCache.set(capKey, slot);
+    slot.promise = navigator.mediaDevices
+      .getUserMedia(constraints)
+      .then((s) => {
+        // If everyone released while the permission prompt was open, don't
+        // leave a hot mic running.
+        if (slot.users.size === 0) {
+          s.getTracks().forEach((t) => t.stop());
+          return null;
+        }
+        slot.stream = s;
+        return s;
+      })
+      .catch(() => null);
+  }
+  return slot;
+}
+
+function releaseCapture(entry) {
+  const slot = entry.capSlot;
+  if (!slot) return;
+  entry.capSlot = null;
+  entry.capKey = null;
+  slot.users.delete(entry);
+  if (slot.users.size === 0) {
+    for (const [k, s] of captureCache) {
+      if (s === slot) captureCache.delete(k);
+    }
+    if (slot.stream) slot.stream.getTracks().forEach((t) => t.stop());
+    slot.promise?.then((s) => s?.getTracks().forEach((t) => t.stop()));
+  }
+}
+
+/** Constraints + cache key for a capture entry. */
+function captureSpec(kind, layer) {
+  if (kind === "mic") {
+    return {
+      key: JSON.stringify({
+        d: layer.deviceId || "",
+        ec: layer.echoCancellation !== false,
+        ns: layer.noiseSuppression !== false,
+        agc: !!layer.autoGainControl,
+      }),
+      constraints: {
+        audio: {
+          deviceId: layer.deviceId ? { exact: layer.deviceId } : undefined,
+          echoCancellation: layer.echoCancellation !== false,
+          noiseSuppression: layer.noiseSuppression !== false,
+          autoGainControl: !!layer.autoGainControl,
+        },
+      },
+    };
+  }
+  // camAudio: camera's embedded-mic substitute — an audio-only capture of
+  // the selected input. "default"/empty = system default input.
+  const dev = layer.audioDeviceId;
+  return {
+    key: JSON.stringify({
+      d: dev && dev !== "default" ? dev : "default",
+      ec: true,
+      ns: true,
+      agc: false,
+    }),
+    constraints: {
+      audio: {
+        deviceId: dev && dev !== "default" ? { exact: dev } : undefined,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: false,
+      },
+    },
+  };
+}
 
 /**
  * Hidden playback engine mounted only in the media control window.
  *
  * - Owns the real playback clocks for BOTH compositions and reports them to
  *   the main process (media:timeBatch), which broadcasts to every renderer.
- * - LIVE audio-capable layers are routed through the WebAudio program bus
- *   (per-layer gain -> analyser -> speakers), so the operator hears exactly
- *   what the stream hears and the visualizer taps the same signal.
- * - PREVIEW elements route through a silent bus scope (analyser only) so the
- *   preview visualizer shows real audio while staying inaudible.
- * - Microphone layers (live only) are captured via getUserMedia into the bus.
+ * - Audio-capable layers (audio/video files, microphones, camera audio) are
+ *   routed through per-source WebAudio channel strips on the program bus —
+ *   fader/mute, L/R channel mode, pan, per-source analyser, and a separate
+ *   monitor send so monitor/mix-minus only affect what the operator hears.
+ * - PREVIEW elements play through the preview scope (monitored only when
+ *   preview monitoring is enabled); LIVE through the live scope.
+ * - Microphones are captured in BOTH compositions (Wirecast source model)
+ *   through a shared ref-counted capture cache; camera shots with an audio
+ *   input get a channel-only capture entry.
  */
 export default function MediaEngine() {
   const state = useMediaState();
@@ -37,7 +130,7 @@ export default function MediaEngine() {
     stateRef.current?.[comp]?.layers?.find((l) => l.id === id);
 
   const maybePlay = (e) => {
-    if (e.kind === "mic" || !e.el) return;
+    if (!e.el) return;
     // An ended element with loop enabled must still be (re)started — play()
     // on ended media rewinds to the start and the loop flag keeps it going.
     if (e.el.paused && (!e.el.ended || e.el.loop)) {
@@ -47,10 +140,41 @@ export default function MediaEngine() {
     }
   };
 
+  /** Push the shot's full audio state into its channel strip. */
+  const applyChannelParams = (e, layer, rateMuted = false) => {
+    bus.applyChannel(e.scope, e.chan, {
+      volume: layer.volume ?? 1,
+      muted: !!layer.muted || rateMuted,
+      pan: layer.pan ?? 0,
+      channelMode: layer.channelMode || "stereo",
+      monitor: layer.monitor !== false,
+      mixMinus: !!layer.mixMinus,
+    });
+  };
+
   const applyEntry = (e, layer) => {
-    if (e.kind === "mic") {
-      const v = layer.muted ? 0 : layer.volume ?? 1;
-      bus.setChannelGain(e.chan, v, "live");
+    if (CAPTURE_KINDS.has(e.kind)) {
+      // (Re)acquire the shared capture when device/processing changes.
+      const spec = captureSpec(e.kind, layer);
+      if (e.capKey !== spec.key) {
+        releaseCapture(e);
+        if (navigator.mediaDevices?.getUserMedia) {
+          const slot = acquireCapture(spec.key, spec.constraints);
+          e.capKey = spec.key;
+          e.capSlot = slot;
+          slot.users.add(e);
+          const attach = (stream) => {
+            if (!stream || entries.current.get(key(e.comp, e.layerId)) !== e) return;
+            if (e.capSlot !== slot) return;
+            e.stream = stream;
+            e.srcNode = bus.attachStream(stream, e.chan, e.scope);
+            applyChannelParams(e, layer); // strip may be newer than last patch
+          };
+          if (slot.stream) attach(slot.stream);
+          else slot.promise?.then(attach);
+        }
+      }
+      applyChannelParams(e, layer);
       return;
     }
     const el = e.el;
@@ -59,17 +183,34 @@ export default function MediaEngine() {
       el.src = src;
       e.endedFlag = false;
     }
-    el.loop = !!layer.playback?.loop;
     el.playbackRate = layer.playbackRate ?? 1;
-    const target = layer.playback?.time || 0;
+    const pb = layer.playback || {};
+    // In/Out points trim the playable range (Wirecast "In Point"/"Out Point").
+    // Native el.loop can't express a sub-range, so looping inside [in,out]
+    // falls back to the manual wrap in the playing branch below.
+    const inPt = Math.max(0, pb.in || 0);
+    const outPt = pb.out > 0 ? pb.out : 0;
+    const manualRange = inPt > 0 || outPt > 0;
+    const looping = !!pb.loop || layer.onEnd === "loop";
+    el.loop = looping && !manualRange;
+    const dur = Number.isFinite(el.duration) ? el.duration : 0;
+    const end = outPt > 0 ? Math.min(outPt, dur || outPt) : dur;
+    let target = pb.time || 0;
+    if (inPt > 0) target = Math.max(target, inPt);
+    if (end > 0) target = Math.min(target, end);
     if (el.readyState >= 1) {
       // Loop-aware drift: playback.time can still hold the pre-wrap (~end)
       // time for one report cycle while currentTime already wrapped — compare
       // modulo duration so the wrap isn't "corrected" back to the tail.
       let diff = target - el.currentTime;
-      const dur = el.duration;
-      if (layer.playback?.loop && Number.isFinite(dur) && dur > 0) {
-        diff -= Math.round(diff / dur) * dur;
+      if (looping && Number.isFinite(dur) && dur > 0) {
+        if (el.loop) {
+          diff -= Math.round(diff / dur) * dur;
+        } else if (manualRange && end > inPt) {
+          // Manual in/out loop wraps end -> in, not dur -> 0.
+          const range = end - inPt;
+          diff -= Math.round(diff / range) * range;
+        }
       }
       if (Math.abs(diff) > SEEK_TOLERANCE) {
         try {
@@ -79,16 +220,51 @@ export default function MediaEngine() {
         }
       }
     }
-    // PREVIEW is a scrub-only surface: its elements are seek clocks, never
-    // players — only the LIVE composition actually plays on air.
-    if (layer.playback?.playing && e.comp !== "preview") {
+    // Both comps play their own clocks (Wirecast model): preview media runs
+    // in the preview monitor so the operator can hear/see it before Take;
+    // its audio stays off the speakers until preview monitoring is enabled.
+    const wasPlaying = !!e.lastPlaying;
+    e.lastPlaying = !!layer.playback?.playing;
+    if (layer.playback?.playing) {
+      // In/Out enforcement while running: wrap at the out point, stop at
+      // the end of the range, and never run before the in point.
+      const atEnd = end > 0 && el.currentTime >= end - 0.08;
+      if (atEnd && !looping) {
+        if (!wasPlaying) {
+          // Play pressed while parked at the out point — restart the range
+          // (otherwise play() would just resume into the end check forever).
+          try {
+            el.currentTime = inPt;
+          } catch {
+            /* seek raced with metadata load */
+          }
+        } else {
+          e.awaitingGesture = false;
+          if (!el.paused) el.pause();
+        }
+      } else if (atEnd && looping) {
+        try {
+          el.currentTime = inPt;
+        } catch {
+          /* seek raced with metadata load */
+        }
+      } else if (inPt > 0 && el.currentTime < inPt - 0.05) {
+        try {
+          el.currentTime = inPt;
+        } catch {
+          /* seek raced with metadata load */
+        }
+      }
       maybePlay(e);
     } else {
       e.awaitingGesture = false;
       if (!el.paused) el.pause();
     }
     if (e.bus) {
-      bus.setChannelGain(e.chan, layer.muted ? 0 : layer.volume ?? 1, e.scope);
+      // Wirecast rule: preview audio is silent at playback speeds other
+      // than 1x (varispeed would chipmunk it).
+      const rateMuted = e.comp === "preview" && (layer.playbackRate ?? 1) !== 1;
+      applyChannelParams(e, layer, rateMuted);
     } else if (e.comp === "live") {
       // Fallback when WebAudio routing failed: direct element output
       el.muted = !!layer.muted;
@@ -100,7 +276,7 @@ export default function MediaEngine() {
     const updates = [];
     const st = stateRef.current;
     for (const e of entries.current.values()) {
-      if (e.kind === "mic" || !e.el) continue;
+      if (!e.el) continue;
       const raw = st?.[e.comp]?.layers?.find((l) => l.id === e.layerId);
       const layer = raw ? flatLayer(raw) : null;
       if (!layer) continue;
@@ -111,7 +287,14 @@ export default function MediaEngine() {
       const durNew = dur > 0 && dur !== e.lastDur;
       e.lastDur = dur || e.lastDur;
       if (!pb?.playing && !durNew) continue;
-      const ended = !!e.el.ended;
+      // "Ended" covers both native end-of-file and the manual out point of
+      // an in/out range (or onEnd "hold"/"remove" at the range end).
+      const outPt = pb?.out > 0 ? pb.out : 0;
+      const end = outPt > 0 ? Math.min(outPt, dur || outPt) : dur;
+      const looping = !!pb?.loop || layer.onEnd === "loop";
+      const ended =
+        !!e.el.ended ||
+        (!looping && end > 0 && (e.el.currentTime || 0) >= end - 0.08);
       updates.push({
         comp: e.comp,
         layerId: e.layerId,
@@ -125,45 +308,34 @@ export default function MediaEngine() {
 
   const createEntry = (comp, layer, host) => {
     const id = layer.id;
-    const chan = chanId(comp, id);
+    const isCamAudio = layer.type === "camera";
     const entry = {
       comp,
-      scope: comp === "live" ? "live" : "preview",
+      scope: comp,
       layerId: id,
-      chan,
-      kind: layer.type === "mic" ? "mic" : layer.type,
+      chan: isCamAudio ? camAudioChan(comp, id) : chanId(comp, id),
+      kind: layer.type === "mic" ? "mic" : isCamAudio ? "camAudio" : layer.type,
       el: null,
       bus: false,
+      srcNode: null,
       stream: null,
+      capKey: null,
+      capSlot: null,
       endedFlag: false,
       awaitingGesture: false,
+      lastPlaying: false,
     };
+
+    if (CAPTURE_KINDS.has(entry.kind)) {
+      // Capture is (re)acquired lazily in applyEntry so constraint changes
+      // reopen only the affected stream.
+      return entry;
+    }
 
     const onMediaEvent = () => {
       entry.endedFlag = !!entry.el?.ended;
       reportNow();
     };
-
-    if (entry.kind === "mic") {
-      navigator.mediaDevices
-        ?.getUserMedia({
-          audio: {
-            deviceId: layer.deviceId ? { exact: layer.deviceId } : undefined,
-            echoCancellation: true,
-            noiseSuppression: true,
-          },
-        })
-        .then((stream) => {
-          if (entries.current.get(key(comp, id)) !== entry) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          entry.stream = stream;
-          bus.attachStream(stream, chan, "live");
-        })
-        .catch(() => {});
-      return entry;
-    }
 
     const el = document.createElement(layer.type === "video" ? "video" : "audio");
     el.crossOrigin = "anonymous";
@@ -173,13 +345,13 @@ export default function MediaEngine() {
     host.appendChild(el);
     entry.el = el;
 
-    // WebAudio path for both comps: element -> per-layer gain -> scope bus.
-    // "live" reaches speakers; "preview" stops at its analyser (silent), so the
-    // preview visualizer shows real audio without doubling output.
-    // el.muted/volume stay neutral; the gain node owns loudness.
+    // WebAudio path for both comps: element -> channel strip -> scope bus.
+    // "live" feeds the program bus; "preview" feeds the preview program bus.
+    // el.muted/volume stay neutral; the strip's fader owns loudness.
     el.muted = false;
     el.volume = 1;
-    entry.bus = !!bus.attachElement(el, chan, entry.scope);
+    entry.srcNode = bus.attachElement(el, entry.chan, entry.scope);
+    entry.bus = !!entry.srcNode;
     if (!entry.bus && comp === "live") {
       // CORS fallback — element outputs directly
       el.muted = !!layer.muted;
@@ -195,7 +367,12 @@ export default function MediaEngine() {
   };
 
   const destroyEntry = (entry) => {
-    if (entry.stream) entry.stream.getTracks().forEach((t) => t.stop());
+    releaseCapture(entry);
+    try {
+      entry.srcNode?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
     bus.detachChannel(entry.chan, entry.scope);
     if (entry.el) {
       entry.el.pause();
@@ -214,10 +391,14 @@ export default function MediaEngine() {
       for (const l of layers) {
         const f = flatLayer(l);
         if (!f) continue;
+        // Hidden/cleared layers are off air — no clock, no audio, no meter.
+        if (f.visible === false || f.previewOff) continue;
         if ((f.type === "video" || f.type === "audio") && f.media?.path) {
           want.set(key(comp, l.id), f);
-        } else if (f.type === "mic" && comp === "live") {
-          want.set(key(comp, l.id), f);
+        } else if (f.type === "mic") {
+          want.set(key(comp, l.id), f); // captured in preview AND live
+        } else if (f.type === "camera" && f.audioDeviceId) {
+          want.set(key(comp, l.id), f); // channel-only camera audio
         }
       }
       for (const [k, e] of entries.current) {

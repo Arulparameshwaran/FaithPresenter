@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { getAnalyser, audioState } from "./audioBus";
+import { getAnalyser, getChannelAnalyser, audioState } from "./audioBus";
 import styles from "./MediaLayout.module.css";
 
 const FLOOR_DB = -60;
@@ -15,11 +15,12 @@ function segColor(frac) {
 }
 
 /**
- * Slim horizontal peak-hold level meter (dBFS) for one program bus scope.
- * Fills its container — shows the post-fader, post-FX signal the same way a
- * hardware mixer meter does.
+ * Segmented peak-hold level meter (dBFS). With `channelId` it meters one
+ * per-source channel strip (Audio tab / Mixer); without it, the whole
+ * composition scope (flanking PREVIEW/LIVE strips). Fills its container —
+ * show the post-fader signal the same way a hardware mixer meter does.
  */
-export default function LevelMeter({ scope = "live" }) {
+export default function LevelMeter({ scope = "live", channelId = null, label = "" }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -32,21 +33,24 @@ export default function LevelMeter({ scope = "live" }) {
     const buf = new Float32Array(2048);
     const byteBuf = new Uint8Array(2048);
 
+    // Only the first analyser.fftSize samples are written — reading the
+    // whole 2048 buffer would dilute the RMS with untouched zeros.
     const readLevel = (analyser) => {
+      const n = analyser.fftSize || buf.length;
       if (typeof analyser.getFloatTimeDomainData === "function") {
         analyser.getFloatTimeDomainData(buf);
         let sum = 0;
-        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
-        const rms = Math.sqrt(sum / buf.length);
+        for (let i = 0; i < n; i++) sum += buf[i] * buf[i];
+        const rms = Math.sqrt(sum / n);
         return rms > 0 ? 20 * Math.log10(rms) : -Infinity;
       }
       analyser.getByteTimeDomainData(byteBuf);
       let sum = 0;
-      for (let i = 0; i < byteBuf.length; i++) {
+      for (let i = 0; i < n; i++) {
         const v = (byteBuf[i] - 128) / 128;
         sum += v * v;
       }
-      const rms = Math.sqrt(sum / byteBuf.length);
+      const rms = Math.sqrt(sum / n);
       return rms > 0 ? 20 * Math.log10(rms) : -Infinity;
     };
 
@@ -62,7 +66,9 @@ export default function LevelMeter({ scope = "live" }) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
 
-      const analyser = getAnalyser(scope);
+      const analyser = channelId
+        ? getChannelAnalyser(scope, channelId)
+        : getAnalyser(scope);
       const live = analyser && audioState() === "running";
       const db = live ? readLevel(analyser) : -Infinity;
       const lvl = dbToLevel(db);
@@ -91,7 +97,7 @@ export default function LevelMeter({ scope = "live" }) {
       const trackH = h - trackY - 4;
       const SEG = 22;
       const gap = 2;
-      const segH = (trackH - gap * (SEG - 1)) / SEG;
+      const segH = Math.max(1, (trackH - gap * (SEG - 1)) / SEG);
       let peakSeg = -1;
       for (let i = 0; i < SEG; i++) {
         // i = 0 is the bottom segment
@@ -112,10 +118,18 @@ export default function LevelMeter({ scope = "live" }) {
     };
     draw(0);
     return () => cancelAnimationFrame(raf);
-  }, [scope]);
+  }, [scope, channelId]);
 
   return (
-    <div className={styles.meterWrap} title={`${scope} output level (dBFS)`}>
+    <div
+      className={styles.meterWrap}
+      title={
+        label ||
+        (channelId
+          ? `${channelId} channel level (dBFS)`
+          : `${scope} output level (dBFS)`)
+      }
+    >
       <canvas ref={canvasRef} className={styles.meterCanvas} />
     </div>
   );

@@ -76,12 +76,38 @@ const MEDIA_LOOK = {
   chromaKey: null, // {enabled,color,tolerance,softness,spill} -> WebGL keyer
 };
 
+// Wirecast-style per-source audio controls. Present on EVERY shot (harmless
+// on silent types) so the mixer/inspector can read them uniformly; only
+// audio-capable types (audio/video/camera/mic) actually route sound.
+const AUDIO_DEFAULTS = {
+  pan: 0, // -1 (L) .. 0 (C) .. 1 (R)
+  channelMode: "stereo", // stereo | left | right | mono
+  monitor: true, // include in local monitoring mix — never affects program
+  mixMinus: false, // exclude from local monitoring only (anti-feedback)
+};
+
 const SHOT_DEFAULTS = {
   image: { fit: "cover", media: null, ...MEDIA_LOOK },
-  video: { fit: "contain", media: null, playbackRate: 1, ...MEDIA_LOOK },
-  audio: { media: null, playbackRate: 1 },
-  camera: { fit: "cover", deviceId: null, facingMode: "user", ...MEDIA_LOOK },
-  mic: {},
+  video: { fit: "contain", media: null, playbackRate: 1, onEnd: "hold", ...MEDIA_LOOK, ...AUDIO_DEFAULTS },
+  audio: { media: null, playbackRate: 1, onEnd: "hold", ...AUDIO_DEFAULTS },
+  camera: {
+    fit: "cover",
+    deviceId: null,
+    facingMode: "user",
+    resolution: "auto", // auto | 1080p | 720p | 480p
+    frameRate: "auto", // auto | 24 | 30 | 60
+    mirror: false, // self-view horizontal mirror (composes with flipH)
+    audioDeviceId: null, // null = no camera audio | "default" | deviceId
+    ...MEDIA_LOOK,
+    ...AUDIO_DEFAULTS,
+  },
+  mic: {
+    deviceId: null,
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: false,
+    ...AUDIO_DEFAULTS,
+  },
   text: {
     mode: "plain", // plain | lrc | scroll
     scrollSpeed: 160, // ticker px/sec on the 1920x1080 stage
@@ -168,6 +194,7 @@ function makeShot(type, init = {}, fallbackName = "") {
     playback: freshPlayback(),
     volume: 1,
     muted: false,
+    ...AUDIO_DEFAULTS,
     ...(SHOT_DEFAULTS[type] || {}),
     ...init,
   };
@@ -208,6 +235,7 @@ function normalizeShot(shot, layerType) {
   const merged = {
     volume: 1,
     muted: false,
+    ...AUDIO_DEFAULTS,
     ...(SHOT_DEFAULTS[effType] || {}),
     ...shot,
     id: shot.id || uid(),
@@ -412,14 +440,22 @@ export class MediaStore {
     return { layerId: layer.id, shotId: layer.activeShot };
   }
 
-  /** Add an empty layer track (no shots) at the BOTTOM of the stack. */
-  addEmptyLayer(compName, name) {
+  /**
+   * Add an empty layer track (no shots). index null/undefined appends at the
+   * BOTTOM of the stack (array index 0); a number inserts at that array
+   * position (0 = bottom, layers.length = top), clamped to range.
+   */
+  addEmptyLayer(compName, name, index = null) {
     const comp = this.state[compName];
     if (!comp) return;
     const layer = createEmptyLayer(name);
+    const layers = [...comp.layers];
+    const at =
+      index == null ? 0 : Math.max(0, Math.min(layers.length, index));
+    layers.splice(at, 0, layer);
     this.state = {
       ...this.state,
-      [compName]: { ...comp, layers: renumberStack([layer, ...comp.layers]) },
+      [compName]: { ...comp, layers: renumberStack(layers) },
     };
     this.emit();
     return { layerId: layer.id };
@@ -698,27 +734,77 @@ export class MediaStore {
   take() {
     const preview = this.state.preview;
     const live = this.state.live;
+    // Media continuity: preview and live run SEPARATE playback clocks, and
+    // the preview copy of a file usually sits paused at time 0. If take()
+    // cloned that clock blindly, every take (including AutoLive shot
+    // switches) would snap a running program video back to the start.
+    // So when the incoming shot is the SAME media already on live, keep
+    // live's time/playing — the program element flows through untouched.
+    const liveById = new Map((live.layers || []).map((l) => [l.id, l]));
+    const liveByMedia = new Map();
+    for (const l of live.layers || []) {
+      const s = activeShot(l);
+      if (s?.media?.path && (s.type === "video" || s.type === "audio")) {
+        const k = `${s.type}:${s.media.path}`;
+        if (!liveByMedia.has(k)) liveByMedia.set(k, s.playback || {});
+      }
+    }
+    const keepPlayback = (layer, shot) => {
+      if (
+        !shot ||
+        (shot.type !== "video" && shot.type !== "audio") ||
+        !shot.media?.path
+      ) {
+        return null;
+      }
+      const oldLayer = liveById.get(layer.id);
+      const oldShot = oldLayer ? activeShot(oldLayer) : null;
+      if (
+        oldShot &&
+        oldShot.type === shot.type &&
+        oldShot.media?.path === shot.media.path
+      ) {
+        return oldShot.playback || null;
+      }
+      // Fallback: same file on a differently-identified live layer.
+      return liveByMedia.get(`${shot.type}:${shot.media.path}`) || null;
+    };
     // Taking to air starts playback: active video/audio shots with a file
-    // begin playing on live (from their current position). Preview stays
+    // begin playing on live (from their current position — for unchanged
+    // media that is the position live was already at). Preview stays
     // manual — it only plays when the operator presses play.
     const layers = structuredClone(preview.layers).map((l) => {
-      const shot = l.shots?.find((s) => s.id === l.activeShot);
-      if (
-        shot &&
-        (shot.type === "video" || shot.type === "audio") &&
-        shot.media?.path &&
-        !shot.playback?.playing
-      ) {
-        return {
-          ...l,
-          shots: l.shots.map((s) =>
-            s.id === shot.id
-              ? { ...s, playback: { ...s.playback, playing: true } }
-              : s
-          ),
-        };
+      const shot = activeShot(l);
+      const keep = shot ? keepPlayback(l, shot) : null;
+      let shots = l.shots;
+      if (keep && shot) {
+        shots = shots.map((s) =>
+          s.id === shot.id
+            ? {
+                ...s,
+                playback: {
+                  ...s.playback,
+                  time: keep.time ?? s.playback.time,
+                  playing: keep.playing ?? s.playback.playing,
+                },
+              }
+            : s
+        );
       }
-      return l;
+      const active = shots.find((s) => s.id === l.activeShot);
+      if (
+        active &&
+        (active.type === "video" || active.type === "audio") &&
+        active.media?.path &&
+        !active.playback?.playing
+      ) {
+        shots = shots.map((s) =>
+          s.id === active.id
+            ? { ...s, playback: { ...s.playback, playing: true } }
+            : s
+        );
+      }
+      return { ...l, shots };
     });
     this.state = {
       ...this.state,
@@ -831,11 +917,18 @@ export class MediaStore {
         const u = map.get(l.id);
         if (!u) return l;
         compChanged = true;
+        const active = l.shots.find((s) => s.id === l.activeShot);
+        // "loop" end-behaviour (playback.loop OR onEnd "loop") never reports
+        // ended; "remove" additionally hides the layer when the clip ends.
+        const looping = !!(active?.playback?.loop || active?.onEnd === "loop");
+        const ended = u.ended && !looping;
         return {
           ...l,
+          previewOff:
+            ended && active?.onEnd === "remove" ? true : l.previewOff,
           shots: l.shots.map((s) => {
             if (s.id !== l.activeShot) return s;
-            const playing = u.ended && !s.playback.loop ? false : s.playback.playing;
+            const playing = ended ? false : s.playback.playing;
             return {
               ...s,
               playback: {

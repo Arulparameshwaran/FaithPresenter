@@ -174,9 +174,40 @@ function TextLayer({ layer, layers }) {
     // so the Size slider acts as a multiplier of that fit (100 = exactly
     // fill, 150 = 1.5x, 50 = half). Other modes use the fitted size directly.
     const fitted = base * lo;
-    const finalPx = fill
+    let finalPx = fill
       ? fitted * Math.min(2, Math.max(0.2, (layer.fontSize || 100) / 100))
       : fitted;
+    if (fill && finalPx > 0) {
+      const el = textRef.current;
+      // Fill mode scales ANY content to ~95% of the box height, so a
+      // one-line lyric becomes screen-filling. Cap the block height by
+      // visual line count instead: short lyrics stay centered and modest,
+      // longer ones ramp up toward the full-height fill. Re-measure after
+      // each shrink — smaller fonts wrap less, which can drop the count.
+      const LINE_CAP = { 1: 0.3, 2: 0.42, 3: 0.58, 4: 0.75 };
+      for (let iter = 0; iter < 3 && el; iter++) {
+        box.style.fontSize = `${finalPx}px`;
+        const lhPx =
+          parseFloat(window.getComputedStyle(box).lineHeight) || finalPx * 1.3;
+        const blockH = el.scrollHeight;
+        const visualLines = Math.round(blockH / Math.max(1, lhPx));
+        const cap = LINE_CAP[visualLines];
+        if (!cap || blockH <= 0) break;
+        const targetH = avail * cap;
+        if (blockH <= targetH) break;
+        const next = finalPx * (targetH / blockH);
+        if (Math.abs(next - finalPx) < 0.5) break;
+        finalPx = next;
+      }
+      // Readability floor: never let fill mode render below ~30px on a
+      // full-size stage — but only when the larger size still fits, so
+      // nothing starts clipping.
+      const FLOOR_PX = 30;
+      if (finalPx < FLOOR_PX && avail >= 300) {
+        box.style.fontSize = `${FLOOR_PX}px`;
+        if (el && el.scrollHeight <= fitAvail + 2) finalPx = FLOOR_PX;
+      }
+    }
     box.style.fontSize = `${finalPx}px`;
   }, [
     layer.autoFit, layer.boxBg, layer.text, layer.lrc, layer.title, layer.mode,
@@ -210,7 +241,7 @@ function TextLayer({ layer, layers }) {
     textShadow: shadows.length ? shadows.join(", ") : undefined,
     background: layer.boxBg ? layer.boxColor || "rgba(0,0,0,0.55)" : undefined,
     borderRadius: layer.boxBg ? 14 : undefined,
-    padding: layer.boxBg ? "2% 3%" : undefined,
+    padding: layer.boxBg ? "2% 4%" : "4% 4%",
     boxSizing: "border-box",
   };
   const glyphs = { opacity: textOpacity, width: "100%" };
@@ -290,20 +321,41 @@ function TextLayer({ layer, layers }) {
   );
 }
 
+const CAM_RES = {
+  "1080p": { width: 1920, height: 1080 },
+  "720p": { width: 1280, height: 720 },
+  "480p": { width: 854, height: 480 },
+};
+const CAM_FPS = { 24: 24, 30: 30, 60: 60 };
+
 function CameraLayer({ layer }) {
   const ref = useRef(null);
   const [stream, setStream] = useState(null);
+  const [error, setError] = useState("");
+
+  const res = CAM_RES[layer.resolution];
+  const fps = CAM_FPS[layer.frameRate];
 
   useEffect(() => {
-    if (!navigator.mediaDevices?.getUserMedia) return;
     let dead = false;
     let s = null;
+    const fail = () => {
+      if (!dead) setError("Camera unavailable — check device/permission");
+    };
+    if (!navigator.mediaDevices?.getUserMedia) {
+      queueMicrotask(fail);
+      return () => {
+        dead = true;
+      };
+    }
     const constraints = {
       video: {
         deviceId: layer.deviceId ? { exact: layer.deviceId } : undefined,
         facingMode: layer.facingMode || "user",
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        ...(res
+          ? { width: { ideal: res.width }, height: { ideal: res.height } }
+          : { width: { ideal: 1280 }, height: { ideal: 720 } }),
+        ...(fps ? { frameRate: { ideal: fps } } : {}),
       },
       audio: false,
     };
@@ -315,15 +367,19 @@ function CameraLayer({ layer }) {
           return;
         }
         s = st;
+        // If the device dies mid-show, surface the fallback message.
+        st.getVideoTracks()[0]?.addEventListener("ended", fail);
+        setError("");
         setStream(st);
       })
-      .catch(() => {});
+      .catch(fail);
     return () => {
       dead = true;
       s?.getTracks().forEach((t) => t.stop());
       setStream(null);
     };
-  }, [layer.deviceId, layer.facingMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layer.deviceId, layer.facingMode, layer.resolution, layer.frameRate]);
 
   // Plain (non-keyed) path: attach the stream to the visible element.
   useEffect(() => {
@@ -334,13 +390,21 @@ function CameraLayer({ layer }) {
     }
   }, [stream]);
 
-  const look = lookStyle(layer);
+  // Self-view mirror composes with the shot's flipH via XOR — mirror flips
+  // horizontally, so flipH+mirror cancel out rather than double-flipping.
+  const lookLayer = layer.mirror
+    ? { ...layer, flipH: !layer.flipH }
+    : layer;
+  const look = lookStyle(lookLayer);
   const gpu = !!layer.chromaKey?.enabled || (layer.sharpen ?? 0) > 0;
+  if (error && !stream) {
+    return <div className={styles.placeholder}>{error}</div>;
+  }
   if (gpu) {
     if (!stream) return <div className={styles.placeholder}>{layer.name || "Camera"}</div>;
     return (
       <KeyedMedia
-        layer={layer}
+        layer={lookLayer}
         stream={stream}
         kind="camera"
         fit={layer.fit === "contain" ? "contain" : "cover"}
@@ -365,7 +429,7 @@ function CameraLayer({ layer }) {
   );
 }
 
-export default function StageLayer({ layer, layers, raw, comp }) {
+export default function StageLayer({ layer, layers, raw, comp, zIndex }) {
   if (!layer || layer.visible === false || layer.previewOff) return null;
   if (!GEOMETRY_TYPES.has(layer.type)) return null; // audio/mic have no picture
 
@@ -410,7 +474,7 @@ export default function StageLayer({ layer, layers, raw, comp }) {
     ) : null;
 
   return (
-    <div style={layerBox(layer, boxOpacity)}>
+    <div style={{ ...layerBox(layer, boxOpacity), zIndex }}>
       {inner}
       {vignette}
     </div>

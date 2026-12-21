@@ -9,6 +9,7 @@ import {
   createPreviewWindow,
   createLiveWindow,
 } from "../windows/mediaWindow.js";
+import { openSongSearch, closeSongSearch } from "../windows/searchWindow.js";
 import { PresenterStore } from "../state/presenterStore.js";
 import { MediaStore, serializeLayers } from "../state/mediaStore.js";
 import { MediaServer } from "../services/mediaServer.js";
@@ -259,8 +260,8 @@ function registerIpc() {
   ipcMain.handle("media:getState", () => mediaStore.getState());
   ipcMain.handle("media:addLayer", (_e, comp, type, init) =>
     mediaStore.addLayer(comp, type, init));
-  ipcMain.handle("media:addEmptyLayer", (_e, comp, name) =>
-    mediaStore.addEmptyLayer(comp, name));
+  ipcMain.handle("media:addEmptyLayer", (_e, comp, name, index) =>
+    mediaStore.addEmptyLayer(comp, name, index));
   ipcMain.on("media:updateLayer", (_e, comp, id, patch) =>
     mediaStore.updateLayer(comp, id, patch));
   ipcMain.on("media:removeLayer", (_e, comp, id) => mediaStore.removeLayer(comp, id));
@@ -325,6 +326,16 @@ function registerIpc() {
     if (typeof url === "string" && /^https?:\/\//i.test(url)) {
       shell.openExternal(url).catch(() => {});
     }
+  });
+  ipcMain.handle("app:openSongSearch", (_e, url) => openSongSearch(url));
+  // Lyrics text sent from the in-app search popup's "Send lyrics" button —
+  // forwarded to the control window, which prefills the new-song form.
+  ipcMain.on("search:importLyrics", (_e, text) => {
+    if (typeof text === "string" && text.trim() && controlWindow && !controlWindow.isDestroyed()) {
+      controlWindow.webContents.send("songs:importLyrics", text.slice(0, 50000));
+    }
+    // Done with the popup — close it to free the renderer process.
+    closeSongSearch();
   });
 
   ipcMain.handle("media:pickFile", (e, kind) =>

@@ -227,6 +227,25 @@
     height:100%;
     display:block;
 }
+.vizMonitor{
+    flex-shrink:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:5px 0;
+    background:transparent;
+    border:none;
+    border-top:1px solid var(--color-border);
+    color:var(--color-text-secondary);
+    cursor:pointer;
+}
+.vizMonitor:hover{
+    color:var(--color-text);
+    background:rgba(255,255,255,0.04);
+}
+.vizMonitor[data-on]{
+    color:var(--color-accent, #3b82f6);
+}
 .deck{
     flex:0 0 auto;
     height:34%;
@@ -582,14 +601,24 @@
     background:rgba(255,255,255,0.14);
     color:#fff;
 }
-.layerSettingsBar{
+.layerMenu{
+    position:fixed;
+    z-index:calc(var(--z-dropdown) + 1);
+    min-width:300px;
+    max-width:400px;
+    max-height:70vh;
+    overflow-y:auto;
+    padding:10px;
+    background:var(--color-surface-2);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    box-shadow:var(--shadow-md);
+}
+.layerMenuBody{
     display:flex;
-    align-items:center;
+    flex-direction:column;
+    align-items:stretch;
     gap:var(--spacing-sm);
-    flex-wrap:wrap;
-    padding:6px 12px 8px 170px;
-    border-top:1px dashed var(--color-border);
-    background:rgba(255,255,255,0.02);
 }
 .miniBtn{
     background:var(--color-background);
@@ -623,12 +652,6 @@
 }
 .geomCell .numInput{
     width:100%;
-}
-.presetRow{
-    display:flex;
-    flex-wrap:wrap;
-    gap:4px;
-    align-items:center;
 }
 .shotThumb{
     width:100%;
@@ -1065,4 +1088,327 @@
 @keyframes pulse{
     0%,100%{opacity:1}
     50%{opacity:0.55}
+}
+
+/* ---- Wirecast-style Shot Editor ---- */
+.shotHead{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    padding-bottom:6px;
+}
+.shotHead .textInput{
+    flex:1;
+    min-width:0;
+    font-weight:600;
+}
+.shotSub{
+    font-size:0.7rem;
+    color:var(--color-text-secondary);
+    padding-bottom:6px;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+.typeChip{
+    flex-shrink:0;
+    display:inline-flex;
+    align-items:center;
+    gap:4px;
+    font-size:0.62rem;
+    font-weight:700;
+    letter-spacing:0.06em;
+    text-transform:uppercase;
+    padding:2px 7px;
+    border-radius:var(--radius-pill);
+    background:var(--color-surface-3);
+    color:var(--color-text-secondary);
+    border:1px solid var(--color-border);
+    white-space:nowrap;
+}
+.typeChip[data-type="image"]{color:#7dd3fc;border-color:rgba(125,211,252,0.4);}
+.typeChip[data-type="video"]{color:#c4b5fd;border-color:rgba(196,181,253,0.4);}
+.typeChip[data-type="audio"]{color:#86efac;border-color:rgba(134,239,172,0.4);}
+.typeChip[data-type="camera"]{color:#fcd34d;border-color:rgba(252,211,77,0.4);}
+.typeChip[data-type="mic"]{color:#f9a8d4;border-color:rgba(249,168,212,0.4);}
+.typeChip[data-type="text"]{color:#a5b4fc;border-color:rgba(165,180,252,0.4);}
+.typeChip[data-type="ppt"]{color:#fdba74;border-color:rgba(253,186,116,0.4);}
+.typeChip[data-type="crowd"]{color:#67e8f9;border-color:rgba(103,232,249,0.4);}
+.typeChip[data-tone="preview"]{color:var(--color-preview-text);border-color:var(--color-preview);background:var(--color-preview-soft);}
+.typeChip[data-tone="live"]{color:var(--color-live-text);border-color:var(--color-live);background:var(--color-live-soft);}
+
+.tabStrip{
+    display:flex;
+    gap:2px;
+    overflow-x:auto;
+    border-bottom:1px solid var(--color-border);
+    margin-bottom:2px;
+    scrollbar-width:thin;
+}
+.tabBtn{
+    flex-shrink:0;
+    background:none;
+    border:none;
+    border-bottom:2px solid transparent;
+    color:var(--color-text-muted);
+    font-size:0.72rem;
+    font-weight:600;
+    padding:6px 8px 5px;
+    cursor:pointer;
+    white-space:nowrap;
+}
+.tabBtn:hover{color:var(--color-text);}
+.tabBtnActive{
+    color:var(--color-accent-text);
+    border-bottom-color:var(--color-accent);
+}
+.tabBody{
+    padding-top:4px;
+}
+
+.iconBtn{
+    flex-shrink:0;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    width:24px;
+    height:24px;
+    background:var(--color-background);
+    color:var(--color-text-secondary);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    cursor:pointer;
+    padding:0;
+    transition:background var(--transition-fast),color var(--transition-fast),border-color var(--transition-fast);
+}
+.iconBtn:hover{color:var(--color-text);border-color:var(--color-border-strong);background:var(--color-surface-3);}
+.iconBtn[data-on]{color:var(--color-accent-text);border-color:var(--color-accent);background:var(--color-accent-soft);}
+.iconBtn:disabled{opacity:0.4;cursor:default;}
+.iconBtnLg{width:28px;height:28px;}
+.iconBtnOff{color:var(--color-text-muted);}
+
+/* Audio tab — one compact channel strip card */
+.audCard{
+    background:var(--color-surface-2);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:8px;
+    display:flex;
+    flex-direction:column;
+    gap:7px;
+}
+.audStrip{
+    background:var(--color-surface-2);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:8px;
+    display:flex;
+    flex-direction:column;
+    gap:6px;
+}
+.audStripTop{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    min-width:0;
+}
+.audStripName{
+    flex:1;
+    min-width:0;
+    font-size:0.8rem;
+    font-weight:600;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+.audStripToggles{
+    display:flex;
+    flex-wrap:wrap;
+    gap:4px 12px;
+}
+.audStripToggles .chk{font-size:0.74rem;}
+.audRow{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    min-width:0;
+}
+.audRowLabel{
+    flex:0 0 26px;
+    font-size:0.68rem;
+    font-weight:700;
+    text-transform:uppercase;
+    letter-spacing:0.04em;
+    color:var(--color-text-muted);
+}
+.audRow input[type="range"]{min-width:0;}
+.audFx{
+    display:flex;
+    flex-wrap:wrap;
+    gap:2px 10px;
+}
+.audFx .chk{font-size:0.72rem;}
+.panMark{
+    font-size:0.68rem;
+    font-weight:700;
+    color:var(--color-text-muted);
+}
+.segRow{
+    display:flex;
+    gap:3px;
+}
+.segBtn{
+    flex:1;
+    background:var(--color-background);
+    color:var(--color-text-secondary);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:4px 2px;
+    font-size:0.72rem;
+    cursor:pointer;
+}
+.segBtnActive{
+    background:var(--color-accent);
+    color:#fff;
+    border-color:var(--color-accent);
+}
+
+/* Transport card (Source tab) */
+.transportCard{
+    display:flex;
+    flex-direction:column;
+    gap:6px;
+    background:var(--color-background);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:8px;
+}
+.transportRow{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    flex-wrap:wrap;
+}
+.transportRow input[type="range"]{flex:1;min-width:60px;}
+.transportRow select{
+    background:var(--color-background);
+    color:var(--color-text);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:2px 4px;
+    font-size:0.78rem;
+    max-width:84px;
+}
+
+/* Device picker row */
+.devRow{
+    display:flex;
+    align-items:center;
+    gap:4px;
+    min-width:0;
+}
+.devSelect{
+    flex:1;
+    min-width:0;
+    background:var(--color-background);
+    color:var(--color-text);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:4px 6px;
+    font-size:0.8rem;
+}
+.devSelectWarn{
+    border-color:var(--color-warning-border);
+    color:var(--color-warning);
+}
+
+/* Mixer pane */
+.mixer{
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+    padding:8px;
+}
+.mixStrip{
+    background:var(--color-surface-2);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    padding:6px 8px;
+    display:flex;
+    flex-direction:column;
+    gap:5px;
+}
+.mixStripTop{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    min-width:0;
+}
+.mixName{
+    flex:1;
+    min-width:0;
+    background:none;
+    border:none;
+    color:var(--color-text);
+    font-size:0.78rem;
+    font-weight:600;
+    text-align:left;
+    padding:0;
+    cursor:pointer;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+}
+.mixName:hover{color:var(--color-accent-text);}
+.mixControls{
+    display:flex;
+    align-items:center;
+    gap:5px;
+}
+.mixControls input[type="range"]{
+    flex:1;
+    min-width:40px;
+    height:18px;
+}
+
+/* Layer deck additions */
+.bandLocked .bandShots{opacity:0.75;}
+.shotChipMute{
+    position:absolute;
+    top:4px;
+    left:6px;
+    z-index:2;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    width:18px;
+    height:18px;
+    background:rgba(0,0,0,0.65);
+    border:1px solid var(--color-border);
+    border-radius:4px;
+    color:#9ca3af;
+    cursor:pointer;
+    padding:0;
+}
+.shotChipMute:hover{color:#fff;border-color:var(--color-accent);}
+.shotChipMuteOn{color:var(--color-live-text-strong);border-color:var(--color-live);}
+.shotChipMuted .shotChipName{opacity:0.6;}
+.shotChipDot[data-on]{color:var(--color-success);}
+.shotIcon[data-type]{color:var(--color-accent-text);}
+.typeMenuGroup{
+    display:flex;
+    flex-direction:column;
+}
+.typeMenuHead{
+    font-size:0.62rem;
+    font-weight:700;
+    text-transform:uppercase;
+    letter-spacing:0.08em;
+    color:var(--color-text-muted);
+    padding:6px 10px 2px;
+}
+.typeMenuItem{
+    display:flex;
+    align-items:center;
+    gap:8px;
 }

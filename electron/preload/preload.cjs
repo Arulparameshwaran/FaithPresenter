@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld("appApi", {
   isAlwaysOnTop: () => ipcRenderer.invoke("app:isAlwaysOnTop"),
   getVersion: () => ipcRenderer.invoke("app:getVersion"),
   openExternal: (url) => ipcRenderer.invoke("app:openExternal", url),
+  openSongSearch: (url) => ipcRenderer.invoke("app:openSongSearch", url),
 });
 
 contextBridge.exposeInMainWorld("bibleApi", {
@@ -45,6 +46,11 @@ contextBridge.exposeInMainWorld("songsApi", {
   list: () => ipcRenderer.invoke("songs:list"),
   save: (song) => ipcRenderer.invoke("songs:save", song),
   delete: (id) => ipcRenderer.invoke("songs:delete", id),
+  onImportLyrics: (callback) => {
+    const listener = (_event, text) => callback(text);
+    ipcRenderer.on("songs:importLyrics", listener);
+    return () => ipcRenderer.removeListener("songs:importLyrics", listener);
+  },
 });
 
 contextBridge.exposeInMainWorld("mediaApi", {
@@ -55,7 +61,7 @@ contextBridge.exposeInMainWorld("mediaApi", {
     return () => ipcRenderer.removeListener("media:state", listener);
   },
   addLayer: (comp, type, init) => ipcRenderer.invoke("media:addLayer", comp, type, init),
-  addEmptyLayer: (comp, name) => ipcRenderer.invoke("media:addEmptyLayer", comp, name),
+  addEmptyLayer: (comp, name, index) => ipcRenderer.invoke("media:addEmptyLayer", comp, name, index),
   updateLayer: (comp, id, patch) => ipcRenderer.send("media:updateLayer", comp, id, patch),
   removeLayer: (comp, id) => ipcRenderer.send("media:removeLayer", comp, id),
   duplicateLayer: (comp, id) => ipcRenderer.invoke("media:duplicateLayer", comp, id),
