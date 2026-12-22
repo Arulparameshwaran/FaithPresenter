@@ -14,7 +14,7 @@ function mediaWebPreferences() {
   };
 }
 
-/** Dedicated control window for the media/stage presenter (layers, preview, live). */
+/** Dedicated control window for the media/stage presenter (layers, preview, live outputs). */
 export async function createMediaControlWindow() {
   const window = new BrowserWindow({
     width: 1500,
@@ -57,7 +57,7 @@ export async function createLiveWindow() {
     minWidth: 640,
     minHeight: 360,
     autoHideMenuBar: true,
-    title: "Media Live",
+    title: "Media Local Live",
     backgroundColor: "#000000",
     webPreferences: mediaWebPreferences(),
   });

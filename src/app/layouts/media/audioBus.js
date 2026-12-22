@@ -1,15 +1,15 @@
 /**
  * Program audio buses — lives in the media control window only.
  *
- * The control window is the single audio authority for BOTH compositions.
+ * The control window is the single audio authority for all compositions.
  *
  * Per-source channel strip (keyed "scope:chanId"):
  *   source -> fader (volume, muted) -> channelMode matrix (stereo/left/
  *   right/mono) -> StereoPanner(pan) -> channel analyser -> two sends:
- *     - program send -> scope program bus -> (live: EQ+reverb) -> program
- *       analyser -> silent sink -> destination   (meters + future encoder)
- *     - monitor send -> scope monitor mix -> (live: mirror EQ) -> scope
- *       monitor gate -> destination               (what the operator hears)
+ *     - program send -> scope program bus -> (live outputs: EQ+reverb)
+ *       -> program analyser -> silent sink -> destination (meters)
+ *     - monitor send -> scope monitor mix -> (live outputs: mirror EQ)
+ *       -> scope monitor gate -> destination (what the operator hears)
  *
  * Destination is fed by the MONITOR chain only, so monitor:false /
  * mixMinus:true / muted remove a source from the room without touching the
@@ -20,21 +20,27 @@
  * and live together would double the same program audio.
  */
 
-const SCOPES = ["live", "preview"];
-const MONITOR_KEY = "fp-monitor-audio"; // "live" | "preview" | "" (none)
+const SCOPES = ["preview", "streamPreview", "localLive", "streamLive"];
+const PROGRAM_SCOPES = new Set(["localLive", "streamLive"]);
+const MONITOR_KEY = "fp-monitor-audio"; // comp | "" (none)
 
 let ctx = null;
 const buses = new Map(); // scope -> bus graph
 const channels = new Map(); // "scope:chanId" -> strip
 
-// Which scope's monitor gate is open. Default "live" preserves the old
+function normalizeScope(scope) {
+  if (scope === "live") return "localLive"; // pre-split persisted value
+  return SCOPES.includes(scope) ? scope : "";
+}
+
+// Which scope's monitor gate is open. Default "localLive" preserves the old
 // always-audible program behaviour; "" mutes all local monitoring.
 let monitorScope = (() => {
   try {
     const v = localStorage.getItem(MONITOR_KEY);
-    return v === "preview" || v === "" ? v : "live";
+    return normalizeScope(v) || (v === "" ? "" : "localLive");
   } catch {
-    return "live";
+    return "localLive";
   }
 })();
 
@@ -49,7 +55,13 @@ export function ensureAudio() {
   if (!ctx) {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    ctx = new AC();
+    // Pin to 48 kHz: the stream encoder's PCM input args are fixed at
+    // ffmpeg spawn time, so the tap must emit a known rate.
+    try {
+      ctx = new AC({ sampleRate: 48000 });
+    } catch {
+      ctx = new AC();
+    }
     for (const s of SCOPES) {
       // ---- program bus: meters only, never reaches speakers ----
       const master = ctx.createGain(); // program sum (was "master")
@@ -57,12 +69,12 @@ export function ensureAudio() {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.82;
-      // Program FX chain (3-band EQ + reverb send) sits between the program
-      // bus and its analyser, so meters show the processed signal.
+      // Program FX chain (3-band EQ + reverb send) sits between each live
+      // program bus and its analyser, so meters show the processed signal.
       // All nodes are transparent at their defaults; preview stays dry.
       let eq = null;
       let wet = null;
-      if (s === "live") {
+      if (PROGRAM_SCOPES.has(s)) {
         const low = ctx.createBiquadFilter();
         low.type = "lowshelf";
         low.frequency.value = 200;
@@ -101,11 +113,11 @@ export function ensureAudio() {
       const monMix = ctx.createGain(); // sum of per-source monitor sends
       monMix.gain.value = 1;
       // Mirror of the program FX chain so what the operator hears matches
-      // program tone (live only; preview stays dry like its program bus).
+      // program tone (live outputs only; preview stays dry like its bus).
       let monEq = null;
       let monWet = null;
       let monTail = monMix;
-      if (s === "live") {
+      if (PROGRAM_SCOPES.has(s)) {
         const mk = () => {
           const lo = ctx.createBiquadFilter();
           lo.type = "lowshelf";
@@ -147,23 +159,23 @@ export function ensureAudio() {
   return ctx;
 }
 
-export function getAnalyser(scope = "live") {
+export function getAnalyser(scope = "localLive") {
   return busFor(scope)?.analyser || null;
 }
 
-/** Currently monitored scope: "live" | "preview" | "" (all muted). */
+/** Currently monitored composition: preview | localLive | streamLive | "". */
 export function getMonitorScope() {
   return monitorScope;
 }
 
 /**
- * Wirecast-style monitor select: pass "live" or "preview" to hear that
- * composition, or ""/null to mute all local monitoring. Switching scopes
+ * Wirecast-style monitor select: pass a composition name to hear that
+ * output, or ""/null to mute all local monitoring. Switching scopes
  * never affects the program — the monitor gate IS the only speaker path,
  * so muting just silences the room.
  */
 export function setMonitorScope(scope) {
-  monitorScope = scope === "live" || scope === "preview" ? scope : "";
+  monitorScope = scope == null || scope === "" ? "" : normalizeScope(scope);
   try {
     localStorage.setItem(MONITOR_KEY, monitorScope);
   } catch {
@@ -187,7 +199,7 @@ const taps = new Map(); // scope -> AnalyserNode (beat detection tap on program 
  * untouched. fftSize 2048 / no smoothing gives the time resolution onset
  * detection needs.
  */
-export function beatTap(scope = "live") {
+export function beatTap(scope = "localLive") {
   const bus = busFor(scope);
   if (!bus) return null;
   if (!taps.has(scope)) {
@@ -238,7 +250,7 @@ const MODE_GAINS = {
  * Get (or lazily build) the channel strip for "scope:chanId".
  * Sources attach to strip.fader; everything downstream is pre-wired.
  */
-export function channel(id, scope = "live") {
+export function channel(id, scope = "localLive") {
   const bus = busFor(scope);
   if (!bus) return null;
   const key = chanKey(id, scope);
@@ -340,7 +352,7 @@ export function getChannelAnalyser(scope, id) {
 }
 
 /** Legacy volume-only setter — kept for existing callers. */
-export function setChannelGain(id, value, scope = "live") {
+export function setChannelGain(id, value, scope = "localLive") {
   const c = ensureAudio();
   const strip = channels.get(chanKey(id, scope));
   if (!c || !strip) return;
@@ -348,34 +360,39 @@ export function setChannelGain(id, value, scope = "live") {
   strip.fader.gain.setTargetAtTime(v, c.currentTime, 0.05);
 }
 
-/** 3-band program EQ on the LIVE bus. gains in dB (-12..+12). */
+/** 3-band program EQ on both live output buses. gains in dB (-12..+12). */
 export function setEQ({ bass = 0, mid = 0, treble = 0 } = {}) {
-  const bus = busFor("live");
-  if (!bus?.eq) return;
   const clamp = (v) => Math.max(-12, Math.min(12, v));
-  bus.eq.low.gain.setTargetAtTime(clamp(bass), bus.eq.low.context.currentTime, 0.03);
-  bus.eq.mid.gain.setTargetAtTime(clamp(mid), bus.eq.mid.context.currentTime, 0.03);
-  bus.eq.high.gain.setTargetAtTime(clamp(treble), bus.eq.high.context.currentTime, 0.03);
-  // Keep the monitor mirror in sync so the room hears the same tone.
-  if (bus.monEq) {
-    const t = bus.monEq.lo.context.currentTime;
-    bus.monEq.lo.gain.setTargetAtTime(clamp(bass), t, 0.03);
-    bus.monEq.mi.gain.setTargetAtTime(clamp(mid), t, 0.03);
-    bus.monEq.hi.gain.setTargetAtTime(clamp(treble), t, 0.03);
+  for (const scope of PROGRAM_SCOPES) {
+    const bus = busFor(scope);
+    if (!bus?.eq) continue;
+    const t = bus.eq.low.context.currentTime;
+    bus.eq.low.gain.setTargetAtTime(clamp(bass), t, 0.03);
+    bus.eq.mid.gain.setTargetAtTime(clamp(mid), t, 0.03);
+    bus.eq.high.gain.setTargetAtTime(clamp(treble), t, 0.03);
+    // Keep the monitor mirror in sync so the room hears the same tone.
+    if (bus.monEq) {
+      bus.monEq.lo.gain.setTargetAtTime(clamp(bass), t, 0.03);
+      bus.monEq.mi.gain.setTargetAtTime(clamp(mid), t, 0.03);
+      bus.monEq.hi.gain.setTargetAtTime(clamp(treble), t, 0.03);
+    }
   }
 }
 
-/** Reverb send amount on the LIVE bus (0..1 wet) — program and monitor. */
+/** Reverb send amount on both live output buses (0..1 wet). */
 export function setReverb(amount = 0) {
-  const bus = busFor("live");
-  if (!bus?.wet) return;
   const v = Math.max(0, Math.min(1, amount)) * 0.6;
-  bus.wet.gain.setTargetAtTime(v, bus.wet.context.currentTime, 0.05);
-  if (bus.monWet) bus.monWet.gain.setTargetAtTime(v, bus.monWet.context.currentTime, 0.05);
+  for (const scope of PROGRAM_SCOPES) {
+    const bus = busFor(scope);
+    if (!bus?.wet) continue;
+    const t = bus.wet.context.currentTime;
+    bus.wet.gain.setTargetAtTime(v, t, 0.05);
+    if (bus.monWet) bus.monWet.gain.setTargetAtTime(v, t, 0.05);
+  }
 }
 
 /** Route a media element through a bus scope. Returns the source node or null. */
-export function attachElement(el, chanId, scope = "live") {
+export function attachElement(el, chanId, scope = "localLive") {
   const c = ensureAudio();
   if (!c) return null;
   try {
@@ -390,7 +407,7 @@ export function attachElement(el, chanId, scope = "live") {
 }
 
 /** Route a realtime stream (mic/camera audio) through the bus. */
-export function attachStream(stream, chanId, scope = "live") {
+export function attachStream(stream, chanId, scope = "localLive") {
   const c = ensureAudio();
   if (!c || !stream) return null;
   try {
@@ -404,7 +421,7 @@ export function attachStream(stream, chanId, scope = "live") {
   }
 }
 
-export function detachChannel(chanId, scope = "live") {
+export function detachChannel(chanId, scope = "localLive") {
   const key = chanKey(chanId, scope);
   const strip = channels.get(key);
   if (strip) {
@@ -421,4 +438,195 @@ export function detachChannel(chanId, scope = "live") {
     }
     channels.delete(key);
   }
+}
+
+// ---------- program stream tap (master out -> ffmpeg stdin) ----------
+//
+// Taps the streamLive program bus AFTER its EQ/reverb chain (the analyser sits at
+// the end of that chain, so it carries the processed master). Chunks of
+// interleaved Float32 stereo PCM at the context rate (pinned to 48 kHz) are
+// posted to the main process over stream:audio IPC and written to ffmpeg's
+// audio stdin pipe. The tap is a passive extra consumer — the monitor/sink
+// path to the speakers is untouched, so local audio output is preserved.
+
+const STREAM_TAP_CHUNK = 4096; // frames per IPC message (~85 ms @ 48 kHz)
+
+// AudioWorklet source is inlined and loaded through a Blob URL: under the
+// production file:// origin, addModule() of a bundled asset URL can be
+// blocked by module-script CORS rules, while blob: URLs load fine. If even
+// that fails, the ScriptProcessorNode fallback below takes over.
+const STREAM_TAP_WORKLET = `
+class FPStreamTap extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.chunk = ${STREAM_TAP_CHUNK};
+    this.buf = new Float32Array(this.chunk * 2);
+    this.n = 0;
+  }
+  flush() {
+    const out = this.buf.slice(0, this.n * 2);
+    this.port.postMessage(out, [out.buffer]);
+    this.n = 0;
+  }
+  process(inputs) {
+    const inp = inputs[0];
+    if (inp && inp.length) {
+      const L = inp[0];
+      const R = inp.length > 1 ? inp[1] : inp[0];
+      for (let i = 0; i < L.length; i++) {
+        if (this.n >= this.chunk) this.flush();
+        this.buf[this.n * 2] = L[i];
+        this.buf[this.n * 2 + 1] = R[i];
+        this.n++;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("fp-stream-tap", FPStreamTap);
+`;
+
+let tapNode = null; // AudioWorkletNode | ScriptProcessorNode
+let tapGain = null; // zero-gain bridge keeping the node in the render graph
+let tapPromise = null;
+let tapConnected = false;
+let tapConnectedScope = null;
+let tapWanted = false;
+let tapScope = "streamLive";
+let tapWarned = false;
+
+function sendTapPcm(f32) {
+  try {
+    window.streamApi?.sendAudio?.(f32.buffer);
+  } catch {
+    /* stream stopped / IPC gone — main drops stray chunks anyway */
+  }
+}
+
+/** ScriptProcessor fallback: same chunking, done on the main thread. */
+function scriptTapProcess(ev) {
+  const buf = ev.inputBuffer;
+  const n = buf.length;
+  const ch1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
+  const left = buf.getChannelData(0);
+  const out = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    out[i * 2] = left[i];
+    out[i * 2 + 1] = ch1 ? ch1[i] : left[i];
+  }
+  sendTapPcm(out);
+}
+
+async function buildStreamTap(scope) {
+  const c = ensureAudio();
+  const bus = buses.get(scope);
+  if (!c || !bus) return null;
+  if (c.sampleRate !== 48000 && !tapWarned) {
+    tapWarned = true;
+    console.warn(
+      `stream tap: AudioContext ran at ${c.sampleRate} Hz, expected 48000 — stream audio may be mistimed`
+    );
+  }
+  // Zero-gain bridge to destination: keeps the tap node in the render
+  // graph (nodes with no path to destination are never pulled) without
+  // making it audible — the monitor chain remains the only speaker path.
+  const gain = c.createGain();
+  gain.gain.value = 0;
+  gain.connect(c.destination);
+  tapGain = gain;
+  try {
+    const url = URL.createObjectURL(
+      new Blob([STREAM_TAP_WORKLET], { type: "text/javascript" })
+    );
+    try {
+      await c.audioWorklet.addModule(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    const node = new AudioWorkletNode(c, "fp-stream-tap", {
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+    });
+    node.port.onmessage = (ev) => {
+      const f32 = ev.data instanceof Float32Array ? ev.data : new Float32Array(ev.data);
+      sendTapPcm(f32);
+    };
+    return node;
+  } catch (err) {
+    console.warn("stream tap: AudioWorklet unavailable, using ScriptProcessor fallback:", err);
+    const node = c.createScriptProcessor(STREAM_TAP_CHUNK, 2, 2);
+    node.onaudioprocess = scriptTapProcess;
+    return node;
+  }
+}
+
+/**
+ * Enable/disable the program-master stream tap. Idempotent; the node is
+ * built lazily on first enable and kept (disconnected) afterwards.
+ * Only meaningful in the control window — the sole audio authority.
+ */
+export function setStreamTap(enabled, scope = "streamLive") {
+  tapWanted = !!enabled;
+  tapScope = PROGRAM_SCOPES.has(scope) ? scope : "streamLive";
+  if (!enabled) {
+    const bus = buses.get(tapScope);
+    if (tapNode && tapConnected) {
+      try {
+        bus?.analyser.disconnect(tapNode);
+      } catch {
+        /* already disconnected */
+      }
+      try {
+        tapNode.disconnect(); // node -> zero-gain bridge
+      } catch {
+        /* already disconnected */
+      }
+      tapConnected = false;
+      tapConnectedScope = null;
+    }
+    return;
+  }
+  const c = ensureAudio();
+  const bus = buses.get(tapScope);
+  if (!c || !bus) return;
+  if (tapNode) {
+    if (tapConnected && tapConnectedScope && tapConnectedScope !== tapScope) {
+      const oldBus = buses.get(tapConnectedScope);
+      try {
+        oldBus?.analyser.disconnect(tapNode);
+      } catch {
+        /* already disconnected */
+      }
+      tapConnected = false;
+      tapConnectedScope = null;
+    }
+    if (!tapConnected) {
+      try {
+        bus.analyser.connect(tapNode);
+        tapNode.connect(tapGain);
+        tapConnected = true;
+        tapConnectedScope = tapScope;
+      } catch {
+        /* already connected */
+      }
+    }
+    return;
+  }
+  if (tapPromise) {
+    tapPromise.then(() => {
+      if (tapWanted) setStreamTap(true, tapScope);
+    });
+    return;
+  }
+  tapPromise = buildStreamTap(tapScope).then((node) => {
+    tapNode = node;
+    tapPromise = null;
+    if (node && tapWanted && !tapConnected) {
+      bus.analyser.connect(node);
+      node.connect(tapGain);
+      tapConnected = true;
+      tapConnectedScope = tapScope;
+    }
+    return node;
+  });
 }

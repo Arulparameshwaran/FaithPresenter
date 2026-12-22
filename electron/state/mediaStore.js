@@ -1,11 +1,15 @@
 /**
  * Media/stage store — second source of truth alongside PresenterStore.
  *
- * Two compositions:
- *   preview — the draft the operator edits
- *   live    — the program output shown on screens / captured for stream
+ * Four compositions:
+ *   preview       — draft for localLive (the operator edits)
+ *   streamPreview — independent draft for streamLive
+ *   localLive     — the program output shown on physical displays
+ *   streamLive    — the independent program output captured for streaming
  *
- * "Take" copies preview -> live (optionally crossfaded by the renderer).
+ * "Take" copies the output's OWN draft -> that live output (optionally
+ * crossfaded by the renderer): preview -> localLive, streamPreview ->
+ * streamLive. The two draft/live pairs never share layers or clocks.
  *
  * Model: a LAYER is a persistent track (name, type, position, visibility).
  * Each layer owns multiple SHOTS — content variants (a different image,
@@ -175,6 +179,15 @@ const LAYER_NAMES = {
 
 /** Shot types that render a positioned box on the stage. */
 const GEO_SHOT_TYPES = new Set(["image", "video", "text", "camera", "crowd", "ppt"]);
+
+export const MEDIA_COMPS = ["preview", "streamPreview", "localLive", "streamLive"];
+export const LIVE_COMPS = ["localLive", "streamLive"];
+export const DRAFT_COMPS = ["preview", "streamPreview"];
+export const isLiveComp = (comp) => LIVE_COMPS.includes(comp);
+export const isDraftComp = (comp) => DRAFT_COMPS.includes(comp);
+/** The draft composition that feeds each live output on Take. */
+export const DRAFT_FOR_LIVE = { localLive: "preview", streamLive: "streamPreview" };
+export const draftForLive = (comp) => DRAFT_FOR_LIVE[comp] || "preview";
 
 function splitInit(init) {
   const meta = {};
@@ -389,7 +402,7 @@ const DEFAULT_TRANSITION = { type: "cut", durationMs: 600 }; // cut | fade | sli
 export class MediaStore {
   constructor(saved) {
     const s = saved || {};
-    // Fresh start every launch: both compositions boot as the default
+    // Fresh start every launch: all compositions boot as the default
     // 4-track empty deck (no shots). Layers/shots are still persisted
     // during the session but never restored on restart.
     const seedComp = () => defaultLayers();
@@ -398,15 +411,41 @@ export class MediaStore {
         layers: seedComp(),
         takeSeq: 0,
       },
-      live: {
+      streamPreview: {
         layers: seedComp(),
         takeSeq: 0,
       },
-      // Always boot with the bible program on air — never restore whatever
-      // was on screen when the app last closed.
-      programActive: false,
+      localLive: {
+        layers: seedComp(),
+        takeSeq: 0,
+      },
+      streamLive: {
+        layers: seedComp(),
+        takeSeq: 0,
+      },
+      // Independent program-source flags: local displays and the stream
+      // capture window can each show media or fall back to the bible
+      // program without affecting the other output.
+      programs: { localLive: false, streamLive: false },
+      // Which live program the physical display screens show:
+      // "localLive" | "streamLive" | "selected" (follow liveTarget — the
+      // output the operator is currently editing in the media workspace).
+      displayProgram: ["localLive", "streamLive", "selected"].includes(s.displayProgram)
+        ? s.displayProgram
+        : "localLive",
+      // The live output selected in the media workspace's output bar —
+      // what "selected" displayProgram follows and what TAKE/transport
+      // target by default.
+      liveTarget: s.liveTarget === "streamLive" ? "streamLive" : "localLive",
       transition: { ...DEFAULT_TRANSITION, ...(s.transition || {}) },
-      windows: { preview: false, live: false },
+      // Session-only output controls — deliberately NOT restored from
+      // `saved` and never persisted: which live outputs are enabled in the
+      // workspace this session, and whether streamLive mirrors localLive
+      // ("local") instead of running its own streamPreview -> streamLive
+      // pipeline. Both outputs are enabled with independent decks on boot.
+      outputs: { localLive: true, streamLive: true },
+      streamSource: "own", // "own" | "local"
+      windows: { preview: false, localLive: false, streamLive: false },
       mediaBase: "",
     };
     this.listeners = new Set();
@@ -580,15 +619,15 @@ export class MediaStore {
 
   /** Make a shot the single active shot of its layer; clicking a shot also
    *  restores a layer that was removed from the screen (previewOff) — but
-   *  only in preview. On live, selecting a chip must never silently put a
-   *  cleared/hidden layer back on air. */
+   *  only in a draft preview (local or stream). On live, selecting a chip
+   *  must never silently put a cleared/hidden layer back on air. */
   selectShot(compName, layerId, shotId) {
     this.mapLayer(compName, layerId, (l) =>
       l.shots.some((s) => s.id === shotId)
         ? {
             ...l,
             activeShot: shotId,
-            ...(compName === "preview" ? { previewOff: false } : {}),
+            ...(isDraftComp(compName) ? { previewOff: false } : {}),
           }
         : l
     );
@@ -731,18 +770,29 @@ export class MediaStore {
 
   // ---------- composition operations ----------
 
-  take() {
-    const preview = this.state.preview;
-    const live = this.state.live;
-    // Media continuity: preview and live run SEPARATE playback clocks, and
-    // the preview copy of a file usually sits paused at time 0. If take()
-    // cloned that clock blindly, every take (including AutoLive shot
-    // switches) would snap a running program video back to the start.
-    // So when the incoming shot is the SAME media already on live, keep
-    // live's time/playing — the program element flows through untouched.
-    const liveById = new Map((live.layers || []).map((l) => [l.id, l]));
+  /**
+   * Copy the output's OWN draft -> one live output: preview -> localLive,
+   * streamPreview -> streamLive. The two pairs are fully independent:
+   * taking to one never mutates the other's draft, layers, clocks, takeSeq,
+   * or program-source flag.
+   */
+  take(compName = "localLive") {
+    if (!isLiveComp(compName)) return;
+    const mirror = this.streamMirrorsLocal();
+    // Mirror mode: streamLive has no deck of its own — a take aimed at it
+    // is really a take to localLive, which then mirrors onto streamLive.
+    if (compName === "streamLive" && mirror) compName = "localLive";
+    const preview = this.state[draftForLive(compName)];
+    const target = this.state[compName];
+    // Media continuity: preview and each live output run SEPARATE playback
+    // clocks, and the preview copy of a file usually sits paused at time 0.
+    // If take() cloned that clock blindly, every take (including AutoLive
+    // shot switches) would snap a running program video back to the start.
+    // So when the incoming shot is the SAME media already on this output,
+    // keep its time/playing — the program element flows through untouched.
+    const liveById = new Map((target.layers || []).map((l) => [l.id, l]));
     const liveByMedia = new Map();
-    for (const l of live.layers || []) {
+    for (const l of target.layers || []) {
       const s = activeShot(l);
       if (s?.media?.path && (s.type === "video" || s.type === "audio")) {
         const k = `${s.type}:${s.media.path}`;
@@ -770,8 +820,8 @@ export class MediaStore {
       return liveByMedia.get(`${shot.type}:${shot.media.path}`) || null;
     };
     // Taking to air starts playback: active video/audio shots with a file
-    // begin playing on live (from their current position — for unchanged
-    // media that is the position live was already at). Preview stays
+    // begin playing on the target output (from their current position — for
+    // unchanged media that is the position it was already at). Preview stays
     // manual — it only plays when the operator presses play.
     const layers = structuredClone(preview.layers).map((l) => {
       const shot = activeShot(l);
@@ -806,34 +856,63 @@ export class MediaStore {
       }
       return { ...l, shots };
     });
-    this.state = {
+    // Taking visual content to air also switches that output's program
+    // source to media — otherwise the taken layers sit invisible behind
+    // the bible program and the operator sees verses on the screens.
+    // Empty decks (no visual shots) leave the program source untouched.
+    const hasVisual = layers.some((l) => {
+      if (l.visible === false || l.previewOff) return false;
+      const t = activeShot(l)?.type || l.type;
+      return ["image", "video", "text", "camera", "crowd", "ppt"].includes(t);
+    });
+    const next = {
       ...this.state,
-      live: {
-        ...live,
+      [compName]: {
+        ...target,
         layers,
-        takeSeq: live.takeSeq + 1,
+        takeSeq: target.takeSeq + 1,
       },
+      ...(hasVisual
+        ? { programs: { ...this.state.programs, [compName]: true } }
+        : {}),
     };
+    if (compName === "localLive" && mirror) {
+      // Mirror mode: streamLive carries exactly what localLive now shows —
+      // same layers snapshot, its own takeSeq for the transition, and the
+      // same program-source flag.
+      const streamTarget = this.state.streamLive;
+      const programs = next.programs || this.state.programs;
+      next.streamLive = {
+        ...streamTarget,
+        layers: structuredClone(layers),
+        takeSeq: streamTarget.takeSeq + 1,
+      };
+      next.programs = { ...programs, streamLive: programs.localLive };
+    }
+    this.state = next;
     this.emit();
   }
 
   /**
-   * Clear the live program output but KEEP everything: every live layer is
-   * flagged previewOff and its active shot paused, so the live screen goes
-   * black and program audio goes silent while all shots, positions and
+   * Clear one live program output but KEEP everything: every layer is
+   * flagged previewOff and its active shot paused, so that output goes
+   * black and its program audio goes silent while all shots, positions and
    * play positions stay intact in the deck. previewOff (not visible:false)
-   * is used on purpose — visible:false flips displays back to the bible
-   * program (programLive checks visible), which looked like blinking.
-   * selectShot no longer clears previewOff on live, so clicking chips
-   * can't resurrect cleared layers.
+   * is used on purpose — visible:false flips the output back to the bible
+   * program (programOnAir checks visible), which looked like blinking.
+   * selectShot no longer clears previewOff on live outputs, so clicking
+   * chips can't resurrect cleared layers. The other live output is untouched.
    */
-  clearLive() {
-    const live = this.state.live;
-    this.state = {
-      ...this.state,
-      live: {
-        ...live,
-        layers: live.layers.map((l) => ({
+  clearLive(compName = "localLive") {
+    if (!isLiveComp(compName)) return;
+    // Mirror mode: both outputs are one program — clearing either clears both.
+    const targets = this.streamMirrorsLocal() ? LIVE_COMPS : [compName];
+    const next = { ...this.state };
+    for (const c of targets) {
+      const target = this.state[c];
+      next[c] = {
+        ...target,
+        layers: target.layers.map((l) => ({
           ...l,
           previewOff: true,
           shots: l.shots.map((s) =>
@@ -842,15 +921,111 @@ export class MediaStore {
               : s
           ),
         })),
-        // no takeSeq bump — Clear must blank the live screen immediately,
+        // no takeSeq bump — Clear must blank the output immediately,
         // not play the take transition over the outgoing layers
-      },
+      };
+    }
+    this.state = next;
+    this.emit();
+  }
+
+  /**
+   * Switch one output between the media program and the bible program.
+   * Accepts either setProgramActive("localLive", true) or the legacy
+   * setProgramActive(true) form, which targets localLive only.
+   */
+  setProgramActive(program, active) {
+    if (typeof program === "boolean") {
+      active = program;
+      program = "localLive";
+    }
+    if (!isLiveComp(program)) return;
+    // Mirror mode: the stream shows exactly what local shows, including
+    // the Verses/Media program-source choice.
+    const flags = this.streamMirrorsLocal()
+      ? { localLive: !!active, streamLive: !!active }
+      : { [program]: !!active };
+    this.state = {
+      ...this.state,
+      programs: { ...this.state.programs, ...flags },
     };
     this.emit();
   }
 
-  setProgramActive(active) {
-    this.state = { ...this.state, programActive: !!active };
+  /**
+   * Route the physical display screens: "localLive" | "streamLive" show that
+   * output; "selected" makes them follow `liveTarget` (the output being
+   * edited in the media workspace).
+   */
+  setDisplayProgram(program) {
+    if (!["localLive", "streamLive", "selected"].includes(program)) return;
+    if (this.state.displayProgram === program) return;
+    this.state = { ...this.state, displayProgram: program };
+    this.emit();
+  }
+
+  /** Record which live output the workspace output selector is editing. */
+  setLiveTarget(comp) {
+    if (!isLiveComp(comp) || this.state.liveTarget === comp) return;
+    this.state = { ...this.state, liveTarget: comp };
+    this.emit();
+  }
+
+  /** True while streamLive mirrors localLive (streamSource "local"). */
+  streamMirrorsLocal() {
+    return this.state.streamSource === "local";
+  }
+
+  /**
+   * Session toggle: show or hide one live output in the workspace. The
+   * composition itself is untouched — a disabled output simply has no tab,
+   * monitor or edit target until re-enabled. Disabling the output the
+   * workspace is editing/displaying on moves liveTarget/displayProgram to
+   * the other output (localLive preferred).
+   */
+  setOutputEnabled(comp, enabled) {
+    if (!isLiveComp(comp)) return;
+    const outputs = { ...this.state.outputs, [comp]: !!enabled };
+    const next = { ...this.state, outputs };
+    if (!enabled) {
+      const other = comp === "localLive" ? "streamLive" : "localLive";
+      if (next.liveTarget === comp) {
+        next.liveTarget = outputs[other] ? other : comp;
+      }
+      if (next.displayProgram === comp) {
+        next.displayProgram = outputs[other] ? other : "localLive";
+      }
+    }
+    this.state = next;
+    this.emit();
+  }
+
+  /**
+   * Stream source for this session:
+   *   "own"  — streamLive runs its independent streamPreview -> streamLive
+   *            pipeline (two decks, two takes).
+   *   "local"— streamLive mirrors localLive: takes, clears and the
+   *            Verses/Media program flag are applied to both outputs, so
+   *            the stream carries exactly what is on the local screens.
+   * Switching to "local" adopts the current local program immediately.
+   */
+  setStreamSource(source) {
+    if (source !== "own" && source !== "local") return;
+    if (this.state.streamSource === source) return;
+    const next = { ...this.state, streamSource: source };
+    if (source === "local") {
+      const local = this.state.localLive;
+      next.streamLive = {
+        ...this.state.streamLive,
+        layers: structuredClone(local.layers),
+        takeSeq: this.state.streamLive.takeSeq + 1,
+      };
+      next.programs = {
+        ...this.state.programs,
+        streamLive: this.state.programs.localLive,
+      };
+    }
+    this.state = next;
     this.emit();
   }
 
@@ -863,21 +1038,69 @@ export class MediaStore {
   }
 
   /**
-   * Replace both compositions with a saved snapshot (display presets).
+   * Replace compositions with a saved snapshot (display presets).
    * Layers are re-normalized; empty/missing comps fall back to the default
    * 4-track deck. Playback clocks are reset by normalizeShot.
+   * Legacy presets with a single `live` composition seed BOTH live outputs
+   * from it; `programActive` likewise switches both program-source flags.
    */
-  restoreCompositions({ preview, live, programActive } = {}) {
+  restoreCompositions({
+    preview,
+    streamPreview,
+    localLive,
+    streamLive,
+    live,
+    programs,
+    programActive,
+  } = {}) {
     const revive = (layers) =>
       Array.isArray(layers) && layers.length
         ? renumberStack(layers.map(reviveLayer))
         : defaultLayers();
+    const nextPrograms = { ...this.state.programs };
+    if (programs && typeof programs === "object") {
+      for (const comp of LIVE_COMPS) {
+        if (typeof programs[comp] === "boolean") nextPrograms[comp] = programs[comp];
+      }
+    }
+    if (typeof programActive === "boolean") {
+      nextPrograms.localLive = programActive;
+      nextPrograms.streamLive = programActive;
+    }
     this.state = {
       ...this.state,
       preview: { ...this.state.preview, layers: revive(preview) },
-      live: { ...this.state.live, layers: revive(live) },
-      ...(typeof programActive === "boolean" ? { programActive } : {}),
+      // Presets saved before streamPreview existed fall back to the local
+      // draft so both outputs still get a sensible starting composition.
+      streamPreview: {
+        ...this.state.streamPreview,
+        layers: revive(streamPreview ?? preview),
+      },
+      localLive: {
+        ...this.state.localLive,
+        layers: revive(localLive ?? live),
+      },
+      streamLive: {
+        ...this.state.streamLive,
+        layers: revive(streamLive ?? live),
+      },
+      programs: nextPrograms,
     };
+    // Mirror mode: a restored preset must not leave streamLive showing a
+    // stale independent deck — re-sync it from localLive.
+    if (this.streamMirrorsLocal()) {
+      this.state = {
+        ...this.state,
+        streamLive: {
+          ...this.state.streamLive,
+          layers: structuredClone(this.state.localLive.layers),
+        },
+        programs: {
+          ...this.state.programs,
+          streamLive: this.state.programs.localLive,
+        },
+      };
+    }
     this.emit();
   }
 
@@ -901,14 +1124,14 @@ export class MediaStore {
    */
   applyTimeUpdates(updates) {
     if (!Array.isArray(updates) || updates.length === 0) return;
-    const byComp = { preview: new Map(), live: new Map() };
+    const byComp = Object.fromEntries(MEDIA_COMPS.map((c) => [c, new Map()]));
     for (const u of updates) {
       if (!u || !u.layerId) continue;
       byComp[u.comp]?.set(u.layerId, u);
     }
     let changed = false;
     const next = { ...this.state };
-    for (const compName of ["preview", "live"]) {
+    for (const compName of MEDIA_COMPS) {
       const map = byComp[compName];
       if (map.size === 0) continue;
       const comp = this.state[compName];

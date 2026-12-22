@@ -5,8 +5,8 @@ import { useSyncExternalStore } from "react";
  *
  * The control window's beat detectors report through media:beats; the main
  * process rebroadcasts to all windows. Beat payloads look like
- *   { comp: "live"|"preview", kind: "beat", bpm }
- *   { comp: "live"|"preview", kind: "tempo", bpm, conf, level }
+ *   { comp: "preview"|"localLive"|"streamLive", kind: "beat", bpm }
+ *   { comp: "preview"|"localLive"|"streamLive", kind: "tempo", bpm, conf, level }
  * "comp" matches the MediaStage composition name, so a crowd shot only
  * pulses for the composition it lives in.
  */

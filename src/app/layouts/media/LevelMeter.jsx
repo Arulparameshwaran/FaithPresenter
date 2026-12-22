@@ -20,7 +20,7 @@ function segColor(frac) {
  * composition scope (flanking PREVIEW/LIVE strips). Fills its container —
  * show the post-fader signal the same way a hardware mixer meter does.
  */
-export default function LevelMeter({ scope = "live", channelId = null, label = "" }) {
+export default function LevelMeter({ scope = "localLive", channelId = null, label = "" }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {

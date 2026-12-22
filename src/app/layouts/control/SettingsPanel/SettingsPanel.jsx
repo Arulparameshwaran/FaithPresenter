@@ -30,17 +30,36 @@ const FONT_WEIGHTS = [
   { id: "800", label: "Extra bold" },
 ];
 
-function Section({ title, children }) {
-  return (
-    <div className={styles.section}>
-      <div className={styles.sectionTitle}>{title}</div>
-      {children}
-    </div>
-  );
-}
+// Settings list — left nav groups, one section shown at a time so the panel
+// never needs a long scroll. Order here is the nav order.
+const NAV = [
+  {
+    group: "General",
+    items: [
+      { id: "window", title: "Window" },
+      { id: "about", title: "About" },
+    ],
+  },
+  {
+    group: "Display",
+    items: [
+      { id: "font", title: "Font" },
+      { id: "colors", title: "Colors" },
+      { id: "background", title: "Background" },
+      { id: "idle", title: "Idle screen" },
+      { id: "animations", title: "Animations" },
+      { id: "bibles", title: "Bible versions" },
+      { id: "presets", title: "Presets" },
+    ],
+  },
+];
+const SECTION_IDS = NAV.flatMap((g) => g.items.map((i) => i.id));
+const SECTION_TITLES = Object.fromEntries(
+  NAV.flatMap((g) => g.items.map((i) => [i.id, i.title]))
+);
 
 const AOT_KEY = "fp-alwaysOnTop";
-const TAB_KEY = "fp-settings-tab";
+const SECTION_KEY = "fp-settings-section";
 
 export default function SettingsPanel({ onClose }) {
   const state = usePresenterState();
@@ -57,20 +76,21 @@ export default function SettingsPanel({ onClose }) {
   const [presetName, setPresetName] = useState("");
   const [appliedPreset, setAppliedPreset] = useState(null);
   const appliedTimer = useRef(null);
-  const [tab, setTab] = useState(() => {
+  const [section, setSection] = useState(() => {
     try {
-      return localStorage.getItem(TAB_KEY) || "general";
+      const t = localStorage.getItem(SECTION_KEY);
+      return SECTION_IDS.includes(t) ? t : "font";
     } catch {
-      return "general";
+      return "font";
     }
   });
   const [aot, setAot] = useState(false);
   const [version, setVersion] = useState("");
 
-  const switchTab = (t) => {
-    setTab(t);
+  const switchSection = (id) => {
+    setSection(id);
     try {
-      localStorage.setItem(TAB_KEY, t);
+      localStorage.setItem(SECTION_KEY, id);
     } catch {
       /* storage blocked */
     }
@@ -160,292 +180,312 @@ export default function SettingsPanel({ onClose }) {
         <button className={styles.close} onClick={onClose}>✕</button>
       </div>
 
-      <div className={styles.tabs}>
-        <button
-          className={`${styles.tab} ${tab === "general" ? styles.tabActive : ""}`}
-          onClick={() => switchTab("general")}
-        >
-          General
-        </button>
-        <button
-          className={`${styles.tab} ${tab === "display" ? styles.tabActive : ""}`}
-          onClick={() => switchTab("display")}
-        >
-          Display
-        </button>
-      </div>
-
-      {tab === "general" && (
-        <>
-          <Section title="Window">
-            <label className={styles.row}>
-              <span>Always on top</span>
-              <input type="checkbox" checked={aot} onChange={onToggleAot} />
-            </label>
-            <div className={styles.hint}>
-              Keeps this control window above other apps — handy while
-              projecting or screen-capturing.
-            </div>
-          </Section>
-
-          <Section title="About">
-            <div className={styles.row}>
-              <span>FaithPresenter{version ? ` v${version}` : ""}</span>
-            </div>
-            <div className={styles.hint}>
-              Worship &amp; bible presentation. Verses workspace for scripture,
-              Lyrics / Media for stage graphics and program audio.
-            </div>
-          </Section>
-        </>
-      )}
-
-      {tab === "display" && (
-        <>
-      <Section title="Font">
-        <label className={styles.row}>
-          <span>Family</span>
-          <select
-            value={FONT_FAMILIES.find((f) => f.value === s.fontFamily)?.id || "ta-sans"}
-            onChange={(e) => {
-              const f = FONT_FAMILIES.find((x) => x.id === e.target.value);
-              if (f) update({ fontFamily: f.value });
-            }}
-          >
-            {FONT_FAMILIES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
-          </select>
-        </label>
-        <label className={styles.row}>
-          <span>Size</span>
-          <select value={s.fontSize} onChange={(e) => update({ fontSize: e.target.value })}>
-            {FONT_SIZES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
-          </select>
-        </label>
-        <label className={styles.row}>
-          <span>Weight</span>
-          <select value={String(s.fontWeight)} onChange={(e) => update({ fontWeight: Number(e.target.value) })}>
-            {FONT_WEIGHTS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
-          </select>
-        </label>
-      </Section>
-
-      <Section title="Colors">
-        <label className={styles.row}>
-          <span>Text</span>
-          <input type="color" value={s.textColor} onChange={(e) => update({ textColor: e.target.value })} />
-        </label>
-        <label className={styles.row}>
-          <span>Reference</span>
-          <input type="color" value={s.refColor} onChange={(e) => update({ refColor: e.target.value })} />
-        </label>
-      </Section>
-
-      <Section title="Background">
-        <div className={styles.row}>
-          <span>Type</span>
-          <div className={styles.radioGroup}>
-            <label><input type="radio" checked={s.bgType === "color"} onChange={() => update({ bgType: "color" })} /> Color</label>
-            <label><input type="radio" checked={s.bgType === "image"} onChange={() => update({ bgType: "image" })} /> Image</label>
-          </div>
-        </div>
-        {s.bgType === "color" ? (
-          <label className={styles.row}>
-            <span>Color</span>
-            <input type="color" value={s.bgColor} onChange={(e) => update({ bgColor: e.target.value })} />
-          </label>
-        ) : (
-          <div className={styles.row}>
-            <span>Image</span>
-            <div className={styles.imageControls}>
-              {s.bgImage && <img src={s.bgImage} alt="bg" className={styles.thumb} />}
-              <button className={styles.button} onClick={() => fileRef.current?.click()}>
-                {s.bgImage ? "Change" : "Choose…"}
-              </button>
-              {s.bgImage && (
-                <button className={styles.button} onClick={() => update({ bgImage: null, bgType: "color" })}>
-                  Remove
-                </button>
-              )}
-              <input ref={fileRef} type="file" accept="image/*" hidden onChange={onPickImage} />
-            </div>
-          </div>
-        )}
-      </Section>
-
-      <Section title="Idle screen">
-        <label className={styles.row}>
-          <span>When nothing is shown</span>
-          <select value={s.idleScreen || "background"} onChange={(e) => update({ idleScreen: e.target.value })}>
-            <option value="background">Background only (black / your bg)</option>
-            <option value="book">Animated book page</option>
-          </select>
-        </label>
-        <div className={styles.hint}>
-          Applies on app start and after Clear — before the first slide or verse.
-        </div>
-      </Section>
-
-      <Section title="Animations">
-        <label className={styles.row}>
-          <span>Bible animations</span>
-          <input
-            type="checkbox"
-            checked={s.animations !== false}
-            onChange={(e) => update({ animations: e.target.checked })}
-          />
-        </label>
-        <label className={styles.row}>
-          <span>Speed</span>
-          <select value={s.animationSpeed || "normal"} onChange={(e) => update({ animationSpeed: e.target.value })}>
-            <option value="slow">Slow</option>
-            <option value="normal">Normal</option>
-            <option value="fast">Fast</option>
-          </select>
-        </label>
-        <div className={styles.row}>
-          <span>Page image</span>
-          <div className={styles.imageControls}>
-            {s.pageImage && <img src={s.pageImage} alt="page" className={styles.thumb} />}
-            <button className={styles.button} onClick={() => pageRef.current?.click()}>
-              {s.pageImage ? "Change" : "Choose…"}
-            </button>
-            {s.pageImage && (
-              <button className={styles.button} onClick={() => update({ pageImage: null })}>
-                Remove
-              </button>
-            )}
-            <input ref={pageRef} type="file" accept="image/*" hidden onChange={onPickPageImage} />
-          </div>
-        </div>
-        <label className={styles.row} style={{ alignItems: "flex-start" }}>
-          <span>Page text</span>
-          <textarea
-            className={styles.textArea}
-            style={{ minHeight: "4.5rem" }}
-            rows={3}
-            value={s.pageText || ""}
-            onChange={(e) => update({ pageText: e.target.value })}
-            placeholder="Optional text on every book page"
-          />
-        </label>
-        <div className={styles.hint}>
-          Page image wins over page text; with neither, verses are shown. Speed affects the book flip and slide transitions.
-        </div>
-      </Section>
-
-      <Section title="Bible versions">
-        {customBibles.length === 0 ? (
-          <div className={styles.hint}>No imported versions yet</div>
-        ) : (
-          customBibles.map((b) => (
-            <div key={b.id} className={styles.row}>
-              <span>{b.name}</span>
-            </div>
-          ))
-        )}
-        <label className={styles.row}>
-          <span>Name</span>
-          <input
-            className={styles.textInput}
-            value={importName}
-            onChange={(e) => setImportName(e.target.value)}
-            placeholder="Version name"
-          />
-        </label>
-        <div className={styles.row}>
-          <span>File</span>
-          <div className={styles.imageControls}>
-            <button
-              className={styles.button}
-              onClick={() => importRef.current?.click()}
-              disabled={importing}
-            >
-              {importing ? "Importing…" : "Import .json"}
-            </button>
-            <input
-              ref={importRef}
-              type="file"
-              accept=".json,application/json"
-              hidden
-              onChange={onImportBible}
-            />
-          </div>
-        </div>
-        <div className={styles.hint}>
-          Single-file Bible JSON ({`{"Book": [...]}`}, 66 books). Saved on this device and appears in the translation list.
-        </div>
-      </Section>
-
-      <Section title="Presets">
-        <div className={styles.row}>
-          <span>Name</span>
-          <div className={styles.imageControls} style={{ flex: 1 }}>
-            <input
-              className={styles.textInput}
-              style={{ flex: 1 }}
-              value={presetName}
-              onChange={(e) => setPresetName(e.target.value)}
-              placeholder="e.g. Sunday morning"
-            />
-            <button
-              className={styles.button}
-              disabled={!presetName.trim()}
-              onClick={async () => {
-                // Snapshot display settings AND both media compositions
-                // (preview + live layers with their shots) so a preset
-                // restores the whole workspace, not just fonts/colors.
-                const mediaPayload = media
-                  ? {
-                      preview: serializeLayers(media.preview?.layers || []),
-                      live: serializeLayers(media.live?.layers || []),
-                      programActive: !!media.programActive,
-                    }
-                  : undefined;
-                const list = await window.presenter?.savePreset?.(presetName.trim(), s, mediaPayload);
-                if (list) setPresets(list);
-                setPresetName("");
-              }}
-            >
-              Save current
-            </button>
-          </div>
-        </div>
-        {presets.length === 0 ? (
-          <div className={styles.hint}>No saved presets</div>
-        ) : (
-          presets.map((p) => (
-            <div key={p.name} className={styles.row}>
-              <span>{p.name}</span>
-              <div className={styles.imageControls}>
+      <div className={styles.body}>
+        <nav className={styles.nav} aria-label="Settings sections">
+          {NAV.map((g) => (
+            <div key={g.group} className={styles.navGroup}>
+              <div className={styles.navGroupTitle}>{g.group}</div>
+              {g.items.map((item) => (
                 <button
-                  className={`${styles.button} ${appliedPreset === p.name ? styles.buttonApplied : ""}`}
-                  onClick={() => applyPreset(p)}
+                  key={item.id}
+                  className={`${styles.navItem} ${section === item.id ? styles.navItemActive : ""}`}
+                  onClick={() => switchSection(item.id)}
                 >
-                  {appliedPreset === p.name ? "Applied ✓" : "Apply"}
+                  {item.title}
                 </button>
-                <button
-                  className={styles.button}
-                  onClick={async () => {
-                    const list = await window.presenter?.deletePreset?.(p.name);
-                    if (list) setPresets(list);
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        <div className={styles.content}>
+          <div className={styles.contentTitle}>{SECTION_TITLES[section]}</div>
+
+          {section === "window" && (
+            <>
+              <label className={styles.row}>
+                <span>Always on top</span>
+                <input type="checkbox" checked={aot} onChange={onToggleAot} />
+              </label>
+              <div className={styles.hint}>
+                Keeps this control window above other apps — handy while
+                projecting or screen-capturing.
+              </div>
+            </>
+          )}
+
+          {section === "about" && (
+            <>
+              <div className={styles.row}>
+                <span>FaithPresenter{version ? ` v${version}` : ""}</span>
+              </div>
+              <div className={styles.hint}>
+                Worship &amp; bible presentation. Verses workspace for scripture,
+                Lyrics / Media for stage graphics and program audio.
+              </div>
+            </>
+          )}
+
+          {section === "font" && (
+            <>
+              <label className={styles.row}>
+                <span>Family</span>
+                <select
+                  value={FONT_FAMILIES.find((f) => f.value === s.fontFamily)?.id || "ta-sans"}
+                  onChange={(e) => {
+                    const f = FONT_FAMILIES.find((x) => x.id === e.target.value);
+                    if (f) update({ fontFamily: f.value });
                   }}
                 >
-                  Delete
-                </button>
+                  {FONT_FAMILIES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+                </select>
+              </label>
+              <label className={styles.row}>
+                <span>Size</span>
+                <select value={s.fontSize} onChange={(e) => update({ fontSize: e.target.value })}>
+                  {FONT_SIZES.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+                </select>
+              </label>
+              <label className={styles.row}>
+                <span>Weight</span>
+                <select value={String(s.fontWeight)} onChange={(e) => update({ fontWeight: Number(e.target.value) })}>
+                  {FONT_WEIGHTS.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+                </select>
+              </label>
+            </>
+          )}
+
+          {section === "colors" && (
+            <>
+              <label className={styles.row}>
+                <span>Text</span>
+                <input type="color" value={s.textColor} onChange={(e) => update({ textColor: e.target.value })} />
+              </label>
+              <label className={styles.row}>
+                <span>Reference</span>
+                <input type="color" value={s.refColor} onChange={(e) => update({ refColor: e.target.value })} />
+              </label>
+            </>
+          )}
+
+          {section === "background" && (
+            <>
+              <div className={styles.row}>
+                <span>Type</span>
+                <div className={styles.radioGroup}>
+                  <label><input type="radio" checked={s.bgType === "color"} onChange={() => update({ bgType: "color" })} /> Color</label>
+                  <label><input type="radio" checked={s.bgType === "image"} onChange={() => update({ bgType: "image" })} /> Image</label>
+                </div>
               </div>
-            </div>
-          ))
-        )}
-        <div className={styles.hint}>
-          Presets snapshot all display settings (font, colors, background, animations) on this device.
+              {s.bgType === "color" ? (
+                <label className={styles.row}>
+                  <span>Color</span>
+                  <input type="color" value={s.bgColor} onChange={(e) => update({ bgColor: e.target.value })} />
+                </label>
+              ) : (
+                <div className={styles.row}>
+                  <span>Image</span>
+                  <div className={styles.imageControls}>
+                    {s.bgImage && <img src={s.bgImage} alt="bg" className={styles.thumb} />}
+                    <button className={styles.button} onClick={() => fileRef.current?.click()}>
+                      {s.bgImage ? "Change" : "Choose…"}
+                    </button>
+                    {s.bgImage && (
+                      <button className={styles.button} onClick={() => update({ bgImage: null, bgType: "color" })}>
+                        Remove
+                      </button>
+                    )}
+                    <input ref={fileRef} type="file" accept="image/*" hidden onChange={onPickImage} />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {section === "idle" && (
+            <>
+              <label className={styles.row}>
+                <span>When nothing is shown</span>
+                <select value={s.idleScreen || "background"} onChange={(e) => update({ idleScreen: e.target.value })}>
+                  <option value="background">Background only (black / your bg)</option>
+                  <option value="book">Animated book page</option>
+                </select>
+              </label>
+              <div className={styles.hint}>
+                Applies on app start and after Clear — before the first slide or verse.
+              </div>
+            </>
+          )}
+
+          {section === "animations" && (
+            <>
+              <label className={styles.row}>
+                <span>Bible animations</span>
+                <input
+                  type="checkbox"
+                  checked={s.animations !== false}
+                  onChange={(e) => update({ animations: e.target.checked })}
+                />
+              </label>
+              <label className={styles.row}>
+                <span>Speed</span>
+                <select value={s.animationSpeed || "normal"} onChange={(e) => update({ animationSpeed: e.target.value })}>
+                  <option value="slow">Slow</option>
+                  <option value="normal">Normal</option>
+                  <option value="fast">Fast</option>
+                </select>
+              </label>
+              <div className={styles.row}>
+                <span>Page image</span>
+                <div className={styles.imageControls}>
+                  {s.pageImage && <img src={s.pageImage} alt="page" className={styles.thumb} />}
+                  <button className={styles.button} onClick={() => pageRef.current?.click()}>
+                    {s.pageImage ? "Change" : "Choose…"}
+                  </button>
+                  {s.pageImage && (
+                    <button className={styles.button} onClick={() => update({ pageImage: null })}>
+                      Remove
+                    </button>
+                  )}
+                  <input ref={pageRef} type="file" accept="image/*" hidden onChange={onPickPageImage} />
+                </div>
+              </div>
+              <label className={styles.row} style={{ alignItems: "flex-start" }}>
+                <span>Page text</span>
+                <textarea
+                  className={styles.textArea}
+                  style={{ minHeight: "4.5rem" }}
+                  rows={3}
+                  value={s.pageText || ""}
+                  onChange={(e) => update({ pageText: e.target.value })}
+                  placeholder="Optional text on every book page"
+                />
+              </label>
+              <div className={styles.hint}>
+                Page image wins over page text; with neither, verses are shown. Speed affects the book flip and slide transitions.
+              </div>
+            </>
+          )}
+
+          {section === "bibles" && (
+            <>
+              {customBibles.length === 0 ? (
+                <div className={styles.hint}>No imported versions yet</div>
+              ) : (
+                customBibles.map((b) => (
+                  <div key={b.id} className={styles.row}>
+                    <span>{b.name}</span>
+                  </div>
+                ))
+              )}
+              <label className={styles.row}>
+                <span>Name</span>
+                <input
+                  className={styles.textInput}
+                  value={importName}
+                  onChange={(e) => setImportName(e.target.value)}
+                  placeholder="Version name"
+                />
+              </label>
+              <div className={styles.row}>
+                <span>File</span>
+                <div className={styles.imageControls}>
+                  <button
+                    className={styles.button}
+                    onClick={() => importRef.current?.click()}
+                    disabled={importing}
+                  >
+                    {importing ? "Importing…" : "Import .json"}
+                  </button>
+                  <input
+                    ref={importRef}
+                    type="file"
+                    accept=".json,application/json"
+                    hidden
+                    onChange={onImportBible}
+                  />
+                </div>
+              </div>
+              <div className={styles.hint}>
+                Single-file Bible JSON ({`{"Book": [...]}`}, 66 books). Saved on this device and appears in the translation list.
+              </div>
+            </>
+          )}
+
+          {section === "presets" && (
+            <>
+              <div className={styles.row}>
+                <span>Name</span>
+                <div className={styles.imageControls} style={{ flex: 1 }}>
+                  <input
+                    className={styles.textInput}
+                    style={{ flex: 1 }}
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    placeholder="e.g. Sunday morning"
+                  />
+                  <button
+                    className={styles.button}
+                    disabled={!presetName.trim()}
+                    onClick={async () => {
+                      // Snapshot display settings AND all media compositions
+                      // (preview + both live outputs with their shots) so a preset
+                      // restores the whole workspace, not just fonts/colors.
+                      const mediaPayload = media
+                        ? {
+                            preview: serializeLayers(media.preview?.layers || []),
+                            streamPreview: serializeLayers(media.streamPreview?.layers || []),
+                            localLive: serializeLayers(media.localLive?.layers || []),
+                            streamLive: serializeLayers(media.streamLive?.layers || []),
+                            programs: media.programs,
+                          }
+                        : undefined;
+                      const list = await window.presenter?.savePreset?.(presetName.trim(), s, mediaPayload);
+                      if (list) setPresets(list);
+                      setPresetName("");
+                    }}
+                  >
+                    Save current
+                  </button>
+                </div>
+              </div>
+              {presets.length === 0 ? (
+                <div className={styles.hint}>No saved presets</div>
+              ) : (
+                presets.map((p) => (
+                  <div key={p.name} className={styles.row}>
+                    <span>{p.name}</span>
+                    <div className={styles.imageControls}>
+                      <button
+                        className={`${styles.button} ${appliedPreset === p.name ? styles.buttonApplied : ""}`}
+                        onClick={() => applyPreset(p)}
+                      >
+                        {appliedPreset === p.name ? "Applied ✓" : "Apply"}
+                      </button>
+                      <button
+                        className={styles.button}
+                        onClick={async () => {
+                          const list = await window.presenter?.deletePreset?.(p.name);
+                          if (list) setPresets(list);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+              <div className={styles.hint}>
+                Presets snapshot all display settings (font, colors, background, animations) on this device.
+              </div>
+            </>
+          )}
         </div>
-      </Section>
+      </div>
 
       <button className={styles.reset} onClick={() => window.presenter?.setSettings(DEFAULT_SETTINGS)}>
         Reset to defaults
       </button>
-        </>
-      )}
     </aside>
   );
 }

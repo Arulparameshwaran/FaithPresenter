@@ -18,13 +18,17 @@ export default function App() {
 
   switch (windowtype) {
     case "display":
-      return <DisplayLayout />;
+      return <DisplayLayout program="auto" />;
+    case "stream":
+      return <DisplayLayout program="streamLive" />;
     case "media":
       return <MediaLayout />;
     case "media-preview":
       return <StageWindow composition="preview" />;
     case "media-live":
-      return <StageWindow composition="live" />;
+      return <StageWindow composition="localLive" />;
+    case "media-stream":
+      return <StageWindow composition="streamLive" />;
     case "control":
     default:
       return <ControlLayout />;

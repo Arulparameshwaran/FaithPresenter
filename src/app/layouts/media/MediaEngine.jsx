@@ -1,9 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useMediaState, mediaUrl, flatLayer } from "../../../shared/media";
+import { useMediaState, mediaUrl, flatLayer, isDraftComp } from "../../../shared/media";
+import { useStreamState } from "../../../shared/stream";
 import * as bus from "./audioBus";
 import { BeatDetector } from "./beatDetect";
 
-const COMPS = ["preview", "live"];
+const COMPS = ["preview", "streamPreview", "localLive", "streamLive"];
 const REPORT_MS = 250;
 const SEEK_TOLERANCE = 0.6; // engine is the clock master — only real seeks exceed this
 
@@ -103,15 +104,16 @@ function captureSpec(kind, layer) {
 /**
  * Hidden playback engine mounted only in the media control window.
  *
- * - Owns the real playback clocks for BOTH compositions and reports them to
+ * - Owns the real playback clocks for all compositions and reports them to
  *   the main process (media:timeBatch), which broadcasts to every renderer.
  * - Audio-capable layers (audio/video files, microphones, camera audio) are
  *   routed through per-source WebAudio channel strips on the program bus —
  *   fader/mute, L/R channel mode, pan, per-source analyser, and a separate
  *   monitor send so monitor/mix-minus only affect what the operator hears.
  * - PREVIEW elements play through the preview scope (monitored only when
- *   preview monitoring is enabled); LIVE through the live scope.
- * - Microphones are captured in BOTH compositions (Wirecast source model)
+ *   preview monitoring is enabled); localLive/streamLive each own an
+ *   independent program scope and playback clock.
+ * - Microphones are captured per composition (Wirecast source model)
  *   through a shared ref-counted capture cache; camera shots with an audio
  *   input get a channel-only capture entry.
  */
@@ -121,6 +123,7 @@ export default function MediaEngine() {
   const hostRef = useRef(null);
   const entries = useRef(new Map()); // "comp:layerId" -> entry
   const detectors = useRef(new Map()); // scope -> BeatDetector
+  const streamState = useStreamState();
 
   useEffect(() => {
     stateRef.current = state;
@@ -261,11 +264,11 @@ export default function MediaEngine() {
       if (!el.paused) el.pause();
     }
     if (e.bus) {
-      // Wirecast rule: preview audio is silent at playback speeds other
+      // Wirecast rule: draft audio is silent at playback speeds other
       // than 1x (varispeed would chipmunk it).
-      const rateMuted = e.comp === "preview" && (layer.playbackRate ?? 1) !== 1;
+      const rateMuted = isDraftComp(e.comp) && (layer.playbackRate ?? 1) !== 1;
       applyChannelParams(e, layer, rateMuted);
-    } else if (e.comp === "live") {
+    } else if (!isDraftComp(e.comp)) {
       // Fallback when WebAudio routing failed: direct element output
       el.muted = !!layer.muted;
       el.volume = Math.max(0, Math.min(1, layer.volume ?? 1));
@@ -346,18 +349,18 @@ export default function MediaEngine() {
     entry.el = el;
 
     // WebAudio path for both comps: element -> channel strip -> scope bus.
-    // "live" feeds the program bus; "preview" feeds the preview program bus.
+    // Live outputs feed their own program buses; preview feeds the preview bus.
     // el.muted/volume stay neutral; the strip's fader owns loudness.
     el.muted = false;
     el.volume = 1;
     entry.srcNode = bus.attachElement(el, entry.chan, entry.scope);
     entry.bus = !!entry.srcNode;
-    if (!entry.bus && comp === "live") {
+    if (!entry.bus && !isDraftComp(comp)) {
       // CORS fallback — element outputs directly
       el.muted = !!layer.muted;
       el.volume = layer.volume ?? 1;
     } else if (!entry.bus) {
-      el.muted = true; // preview fallback stays a silent clock
+      el.muted = true; // draft fallback stays a silent clock
     }
 
     for (const ev of ["play", "pause", "seeked", "ended"]) {
@@ -388,17 +391,25 @@ export default function MediaEngine() {
     for (const comp of COMPS) {
       const layers = state[comp]?.layers || [];
       const want = new Map();
-      for (const l of layers) {
-        const f = flatLayer(l);
-        if (!f) continue;
-        // Hidden/cleared layers are off air — no clock, no audio, no meter.
-        if (f.visible === false || f.previewOff) continue;
-        if ((f.type === "video" || f.type === "audio") && f.media?.path) {
-          want.set(key(comp, l.id), f);
-        } else if (f.type === "mic") {
-          want.set(key(comp, l.id), f); // captured in preview AND live
-        } else if (f.type === "camera" && f.audioDeviceId) {
-          want.set(key(comp, l.id), f); // channel-only camera audio
+      // Both drafts always run as drafts; each live output runs only while
+      // its own program-source flag is on media — switching an output to
+      // Verses tears down that output's clocks/audio without touching the
+      // other compositions.
+      const compOnAir =
+        comp === "preview" || comp === "streamPreview" || !!state.programs?.[comp];
+      if (compOnAir) {
+        for (const l of layers) {
+          const f = flatLayer(l);
+          if (!f) continue;
+          // Hidden/cleared layers are off air — no clock, no audio, no meter.
+          if (f.visible === false || f.previewOff) continue;
+          if ((f.type === "video" || f.type === "audio") && f.media?.path) {
+            want.set(key(comp, l.id), f);
+          } else if (f.type === "mic") {
+            want.set(key(comp, l.id), f); // captured per composition
+          } else if (f.type === "camera" && f.audioDeviceId) {
+            want.set(key(comp, l.id), f); // channel-only camera audio
+          }
         }
       }
       for (const [k, e] of entries.current) {
@@ -450,7 +461,7 @@ export default function MediaEngine() {
   useEffect(() => {
     if (!state) return;
     bus.ensureAudio();
-    for (const scope of ["live", "preview"]) {
+    for (const scope of COMPS) {
       if (detectors.current.has(scope)) continue;
       const tap = bus.beatTap(scope);
       if (!tap) continue;
@@ -471,11 +482,29 @@ export default function MediaEngine() {
     }
   }, [state]);
 
+  // Program stream tap: while a "program"-source stream is up, feed the
+  // processed streamLive master (post-EQ/reverb) to ffmpeg's audio stdin. The tap
+  // is gated on stats.videoStarted — the main process sets it when the
+  // first video frame reaches ffmpeg — so the first audio sample is
+  // captured within ~one quantum of the first frame and A/V stay aligned
+  // (raw PCM carries no timestamps; each input's start normalizes to 0).
+  // Testcard keeps its synthetic tone instead.
+  useEffect(() => {
+    const active =
+      !!streamState &&
+      ["connecting", "live", "reconnecting"].includes(streamState.state) &&
+      streamState.settings?.source === "program" &&
+      !!streamState.stats?.videoStarted &&
+      !!state?.programs?.streamLive;
+    bus.setStreamTap(active, "streamLive");
+  }, [streamState, state?.programs?.streamLive]);
+
   // Cleanup on unmount
   useEffect(() => {
     const map = entries.current;
     const dets = detectors.current;
     return () => {
+      bus.setStreamTap(false);
       for (const e of map.values()) destroyEntry(e);
       map.clear();
       for (const d of dets.values()) d.stop();

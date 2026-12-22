@@ -16,6 +16,7 @@ const ICONS = {
   history: "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 3",
   text: "M4 7V5h16v2M9 20h6M12 5v15",
   settings: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  stream: "M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16",
   clear: "M18 6 6 18M6 6l12 12",
 };
 
@@ -28,7 +29,8 @@ export default function VersesBar({ panel, onPanel }) {
   const { translations, translationId, setTranslationId } = useBibleBrowser();
   const state = usePresenterState();
 
-  // Showing a new verse/text slide hands the screens back to the bible program.
+  // Showing a new verse/text slide hands the LOCAL screens back to the bible
+  // program; streamLive keeps its own independent program state.
   const prevSeq = useRef(null);
   useEffect(() => {
     const seq = state?.slide?.__seq;
@@ -37,7 +39,7 @@ export default function VersesBar({ panel, onPanel }) {
       return;
     }
     if (prevSeq.current !== null && seq !== prevSeq.current) {
-      window.mediaApi?.setProgramActive(false);
+      window.mediaApi?.setProgramActive("localLive", false);
     }
     prevSeq.current = seq;
   }, [state?.slide?.__seq]);
@@ -75,6 +77,7 @@ export default function VersesBar({ panel, onPanel }) {
       {btn("history", "History", "history")}
       {btn("text", "Text slides", "text")}
       {btn("settings", "Settings", "settings")}
+      {btn("stream", "Stream", "stream")}
 
       <button
         className={`${styles.btn} ${styles.btnClear}`}

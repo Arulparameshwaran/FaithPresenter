@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { mediaUrl } from "../../../shared/media";
+import { mediaUrl, COMP_LABELS } from "../../../shared/media";
 import { outlineShadow } from "../mediaout/textUtils";
 import { AUDIO_TYPES } from "./shotConsts";
 import styles from "./MediaLayout.module.css";
@@ -719,8 +719,17 @@ export default function LayerList({
       <div className={styles.deckHead}>
         <span className={styles.deckTitle}>Layers</span>
         {editing && (
-          <span className={styles.editBadge} data-tone={editing}>
-            Editing {String(editing).toUpperCase()}
+          <span
+            className={styles.editBadge}
+            data-tone={
+              editing === "preview"
+                ? "preview"
+                : editing === "streamLive" || editing === "streamPreview"
+                  ? "stream"
+                  : "live"
+            }
+          >
+            Editing {COMP_LABELS[editing] || String(editing).toUpperCase()}
           </span>
         )}
       </div>

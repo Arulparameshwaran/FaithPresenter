@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./ControlLayout.module.css";
-import { useMediaState } from "../../../shared/media";
+import { useMediaState, programOnAir } from "../../../shared/media";
 
 import BibleBrowserProvider from "./BibleBrowserProvider.jsx";
 import Toolbar from "./Toolbar/Toolbar.jsx";
@@ -11,6 +11,7 @@ import StatusBar from "./StatusBar/StatusBar.jsx";
 import VersesPanel from "./VersesPanel/VersesPanel.jsx";
 import ChapterPanel from "./ChapterPanel/ChapterPanel.jsx";
 import SettingsPanel from "./SettingsPanel/SettingsPanel.jsx";
+import StreamPanel from "./StreamPanel.jsx";
 import HistoryPanel from "./HistoryPanel/HistoryPanel.jsx";
 import TextPanel from "./TextPanel/TextPanel.jsx";
 import MediaLayout from "../media/MediaLayout.jsx";
@@ -18,7 +19,7 @@ import MediaEngine from "../media/MediaEngine.jsx";
 import { actionForCode, getHotkeys } from "../media/hotkeys";
 
 // Side-panel cycle order for the T hotkey (verses workspace).
-const PANEL_CYCLE = ["history", "text", "settings"];
+const PANEL_CYCLE = ["history", "text", "settings", "stream"];
 
 export default function ControlLayout(){
     // "verses" = bible editor, "lyrics" = media/lyrics stage editor — one
@@ -83,16 +84,14 @@ export default function ControlLayout(){
                 const m = mediaRef.current;
                 const api = window.mediaApi;
                 if (!api) return;
-                const mediaOn = !!(
-                    m?.programActive &&
-                    (m?.live?.layers || []).some((l) => l.visible !== false)
-                );
-                if (mediaOn) {
-                    api.setProgramActive(false);
+                // L toggles the LOCAL program only; streamLive has separate
+                // controls in the media editor so outputs stay independent.
+                if (programOnAir(m, "localLive")) {
+                    api.setProgramActive("localLive", false);
                 } else {
-                    const liveEmpty = !(m?.live?.layers || []).length;
-                    if (liveEmpty && (m?.preview?.layers || []).length) api.take();
-                    api.setProgramActive(true);
+                    const liveEmpty = !(m?.localLive?.layers || []).length;
+                    if (liveEmpty && (m?.preview?.layers || []).length) api.take("localLive");
+                    api.setProgramActive("localLive", true);
                 }
                 return;
             }
@@ -133,9 +132,10 @@ export default function ControlLayout(){
             {/* Side panels — rendered once here so the T hotkey and both
                 bars share a single open/close state. */}
             {panel === "settings" && <SettingsPanel onClose={() => setPanel(null)} />}
+            {panel === "stream" && <StreamPanel onClose={() => setPanel(null)} />}
             {workspace === "verses" && panel === "history" && <HistoryPanel onClose={() => setPanel(null)} />}
             {workspace === "verses" && panel === "text" && <TextPanel onClose={() => setPanel(null)} />}
-            {/* Single audio/clock authority for both comps — always mounted,
+            {/* Single audio/clock authority for all comps — always mounted,
                 independent of which workspace is visible. */}
             <MediaEngine />
         </BibleBrowserProvider>

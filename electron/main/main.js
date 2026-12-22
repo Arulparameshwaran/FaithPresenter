@@ -11,13 +11,19 @@ import {
 } from "../windows/mediaWindow.js";
 import { openSongSearch, closeSongSearch } from "../windows/searchWindow.js";
 import { PresenterStore } from "../state/presenterStore.js";
-import { MediaStore, serializeLayers } from "../state/mediaStore.js";
+import { MediaStore, serializeLayers, MEDIA_COMPS } from "../state/mediaStore.js";
 import { MediaServer } from "../services/mediaServer.js";
 import { pickMediaFile, pickTextFile } from "../services/mediaFiles.js";
 import { pptSlideCount } from "../services/pptSlides.js";
 import { resolveBibleId, getChapterVerses } from "../services/apiBible.js";
 import { listCustomBibles, importBible, readLocalIndex, readLocalBook } from "../services/customBibles.js";
 import { listSongs, saveSong, deleteSong } from "../services/songs.js";
+import { StreamService } from "../services/streamService.js";
+import {
+  saveStreamKey,
+  removeStreamKey,
+} from "../services/streamCredentials.js";
+import { createStreamCaptureWindow, createStreamLiveWindow } from "../windows/captureWindow.js";
 
 let controlWindow;
 let displayWindows = [];
@@ -27,6 +33,9 @@ let displaySyncChain = Promise.resolve();
 let mediaWindow;
 let previewWindow;
 let liveWindow;
+let streamCaptureWindow;
+let streamLiveWindow;
+let streamService;
 let store;
 let mediaStore;
 let mediaServer;
@@ -41,7 +50,7 @@ const textWatchers = new Map(); // shotId -> { path, mode, watcher, timer }
 
 function collectLinkedShots() {
   const map = new Map();
-  for (const compName of ["preview", "live"]) {
+  for (const compName of MEDIA_COMPS) {
     for (const l of mediaStore?.state?.[compName]?.layers || []) {
       for (const s of l.shots || []) {
         if (s.textFile && !map.has(s.id)) {
@@ -57,7 +66,7 @@ async function reloadTextShot(shotId, w) {
   try {
     const content = await readFile(w.path, "utf8");
     const patch = w.mode === "lrc" ? { lrc: content } : { text: content };
-    for (const comp of ["preview", "live"]) {
+    for (const comp of MEDIA_COMPS) {
       for (const l of mediaStore.state[comp]?.layers || []) {
         if (l.shots?.some((s) => s.id === shotId)) {
           mediaStore.updateShot(comp, l.id, shotId, patch);
@@ -118,13 +127,22 @@ function persist(filePath, timerRef, getPayload) {
   }, 400);
 }
 
+// Only two screens ever show the program — the primary display plus the
+// first additional one, regardless of how many monitors are connected.
+const MAX_DISPLAY_WINDOWS = 2;
+
 /**
  * Reconcile display windows with the currently connected displays:
  * create windows for new displays, close windows on removed displays, and
  * re-fit windows whose display geometry changed (mirror <-> extend, etc.).
  */
 async function syncDisplayWindows() {
-  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const displays = screen
+    .getAllDisplays()
+    .slice()
+    .sort((a, b) => Number(b.id === primary.id) - Number(a.id === primary.id))
+    .slice(0, MAX_DISPLAY_WINDOWS);
   const liveIds = new Set(displays.map((d) => d.id));
 
   for (const [id, win] of displayWindowMap) {
@@ -169,7 +187,7 @@ function scheduleDisplaySync() {
 }
 
 function broadcast(state) {
-  for (const win of [controlWindow, ...displayWindows]) {
+  for (const win of [controlWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
     if (win && !win.isDestroyed()) {
       win.webContents.send("presenter:state", state);
     }
@@ -178,12 +196,48 @@ function broadcast(state) {
 
 function broadcastMedia(state) {
   // controlWindow is included so the bible control UI can show/switch the
-  // program source (Verses | Lyrics) and read preview/live state.
-  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, ...displayWindows]) {
+  // program source (Verses | Lyrics) and read preview/live-output state.
+  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
     if (win && !win.isDestroyed()) {
       win.webContents.send("media:state", state);
     }
   }
+}
+
+function broadcastStream(status) {
+  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("stream:status", status);
+    }
+  }
+}
+
+/**
+ * WebContents used as the stream video source. Streaming always uses the
+ * dedicated hidden stream-program window so streamLive stays independent
+ * from whatever the local displays are showing.
+ */
+function streamWebContents() {
+  // The toggleable Stream Live monitor is preferred when open — it renders
+  // the same streamLive program, and capturePage() works on visible windows.
+  if (streamLiveWindow && !streamLiveWindow.isDestroyed()) {
+    return streamLiveWindow.webContents;
+  }
+  if (streamCaptureWindow && !streamCaptureWindow.isDestroyed()) {
+    return streamCaptureWindow.webContents;
+  }
+  return null;
+}
+
+async function ensureStreamCaptureTarget() {
+  // The visible Stream Live window IS a valid capture target — never create
+  // a second hidden streamLive renderer while it is open.
+  if (streamLiveWindow && !streamLiveWindow.isDestroyed()) return;
+  if (streamCaptureWindow && !streamCaptureWindow.isDestroyed()) return;
+  streamCaptureWindow = await createStreamCaptureWindow();
+  streamCaptureWindow.on("closed", () => {
+    streamCaptureWindow = null;
+  });
 }
 
 function registerIpc() {
@@ -196,8 +250,12 @@ function registerIpc() {
     broadcastMedia(state);
     persist(mediaSettingsPath, saveTimers.media, () => ({
       preview: { layers: serializeLayers(state.preview.layers) },
-      live: { layers: serializeLayers(state.live.layers) },
-      programActive: state.programActive,
+      streamPreview: { layers: serializeLayers(state.streamPreview.layers) },
+      localLive: { layers: serializeLayers(state.localLive.layers) },
+      streamLive: { layers: serializeLayers(state.streamLive.layers) },
+      programs: state.programs,
+      displayProgram: state.displayProgram,
+      liveTarget: state.liveTarget,
       transition: state.transition,
     }));
     syncTextWatchers();
@@ -279,9 +337,18 @@ function registerIpc() {
     mediaStore.selectShot(comp, layerId, shotId));
   ipcMain.on("media:updateShot", (_e, comp, layerId, shotId, patch) =>
     mediaStore.updateShot(comp, layerId, shotId, patch));
-  ipcMain.on("media:take", () => mediaStore.take());
-  ipcMain.on("media:clearLive", () => mediaStore.clearLive());
-  ipcMain.on("media:setProgramActive", (_e, active) => mediaStore.setProgramActive(active));
+  ipcMain.on("media:take", (_e, comp) => mediaStore.take(comp));
+  ipcMain.on("media:clearLive", (_e, comp) => mediaStore.clearLive(comp));
+  ipcMain.on("media:setProgramActive", (_e, program, active) =>
+    mediaStore.setProgramActive(program, active));
+  ipcMain.on("media:setDisplayProgram", (_e, program) =>
+    mediaStore.setDisplayProgram(program));
+  ipcMain.on("media:setLiveTarget", (_e, comp) =>
+    mediaStore.setLiveTarget(comp));
+  ipcMain.on("media:setOutputEnabled", (_e, comp, enabled) =>
+    mediaStore.setOutputEnabled(comp, enabled));
+  ipcMain.on("media:setStreamSource", (_e, source) =>
+    mediaStore.setStreamSource(source));
   ipcMain.handle("media:restoreCompositions", (_e, payload) =>
     mediaStore.restoreCompositions(payload));
   ipcMain.on("media:setTransition", (_e, patch) => mediaStore.setTransition(patch));
@@ -291,7 +358,7 @@ function registerIpc() {
   // to every window (including the sender, whose preview/live monitors also
   // render beat-synced shots).
   ipcMain.on("media:beats", (_e, payload) => {
-    for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, ...displayWindows]) {
+    for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
       if (win && !win.isDestroyed()) {
         win.webContents.send("media:beats", payload);
       }
@@ -344,6 +411,47 @@ function registerIpc() {
     pickTextFile(BrowserWindow.fromWebContents(e.sender)));
   ipcMain.handle("media:pptSlides", (_e, filePath) => pptSlideCount(filePath));
 
+  // ---- YouTube Live streaming ----
+  // Status is safe for every window (no secrets). Control operations are
+  // restricted to the control/media editor windows — display and stage
+  // slaves can observe status but cannot start/stop streams or touch keys.
+  const streamSenderOk = (e) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    return w === controlWindow || w === mediaWindow;
+  };
+  const guardStream = (e) => {
+    if (!streamSenderOk(e)) throw new Error("Streaming controls are only available from the editor window");
+  };
+  ipcMain.handle("stream:getStatus", () => streamService.getStatus());
+  ipcMain.handle("stream:saveKey", (e, payload) => {
+    guardStream(e);
+    return saveStreamKey(payload?.key, payload?.url);
+  });
+  ipcMain.handle("stream:removeKey", (e) => {
+    guardStream(e);
+    return removeStreamKey();
+  });
+  ipcMain.handle("stream:saveSettings", (e, patch) => {
+    guardStream(e);
+    return streamService.saveSettings(patch);
+  });
+  ipcMain.handle("stream:start", (e, settings) => {
+    guardStream(e);
+    return streamService.start(settings);
+  });
+  ipcMain.handle("stream:stop", (e) => {
+    guardStream(e);
+    return streamService.stop();
+  });
+  // Program master audio: interleaved Float32 PCM chunks from the control
+  // window's audio-bus tap, forwarded to ffmpeg's audio stdin pipe. Same
+  // sender guard as other stream controls; the service drops chunks when
+  // ffmpeg falls behind (bounded latency over unbounded queueing).
+  ipcMain.on("stream:audio", (e, pcm) => {
+    if (!streamSenderOk(e)) return;
+    streamService.writeAudio(pcm);
+  });
+
   ipcMain.on("media:openPreview", () => {
     if (previewWindow && !previewWindow.isDestroyed()) {
       previewWindow.focus();
@@ -369,16 +477,50 @@ function registerIpc() {
     }
     createLiveWindow().then((win) => {
       liveWindow = win;
-      mediaStore.setWindowFlag("live", true);
+      mediaStore.setWindowFlag("localLive", true);
       win.on("closed", () => {
         liveWindow = null;
-        mediaStore.setWindowFlag("live", false);
+        mediaStore.setWindowFlag("localLive", false);
       });
     });
   });
   ipcMain.on("media:closeLive", () => {
     if (liveWindow && !liveWindow.isDestroyed()) liveWindow.close();
-    else mediaStore.setWindowFlag("live", false);
+    else mediaStore.setWindowFlag("localLive", false);
+  });
+  ipcMain.on("media:openStreamLive", () => {
+    if (streamLiveWindow && !streamLiveWindow.isDestroyed()) {
+      streamLiveWindow.focus();
+      return;
+    }
+    createStreamLiveWindow().then((win) => {
+      streamLiveWindow = win;
+      mediaStore.setWindowFlag("streamLive", true);
+      // The visible monitor replaces the hidden capture target — never keep
+      // two streamLive renderers alive at once.
+      if (streamCaptureWindow && !streamCaptureWindow.isDestroyed()) {
+        streamCaptureWindow.close();
+      }
+      win.on("closed", () => {
+        streamLiveWindow = null;
+        mediaStore.setWindowFlag("streamLive", false);
+        // If a program-source stream is running, fall back to the hidden
+        // capture window so the frame pump keeps working with the monitor
+        // closed.
+        const st = streamService?.getStatus?.();
+        if (
+          st &&
+          st.settings?.source === "program" &&
+          ["connecting", "live", "reconnecting", "stopping"].includes(st.state)
+        ) {
+          ensureStreamCaptureTarget().catch(() => {});
+        }
+      });
+    });
+  });
+  ipcMain.on("media:closeStreamLive", () => {
+    if (streamLiveWindow && !streamLiveWindow.isDestroyed()) streamLiveWindow.close();
+    else mediaStore.setWindowFlag("streamLive", false);
   });
   ipcMain.on("media:focus", () => {
     if (mediaWindow && !mediaWindow.isDestroyed()) mediaWindow.focus();
@@ -407,6 +549,13 @@ app.whenReady().then(async () => {
   store = new PresenterStore(readJson(settingsPath));
   mediaStore = new MediaStore(readJson(mediaSettingsPath));
   mediaStore.setMediaBase(mediaServer.base);
+  streamService = new StreamService({
+    onStatus: broadcastStream,
+    capture: {
+      ensure: ensureStreamCaptureTarget,
+      get: streamWebContents,
+    },
+  });
   registerIpc();
   controlWindow = await createControlWindow();
   await syncDisplayWindows();
@@ -426,6 +575,18 @@ app.whenReady().then(async () => {
       await syncDisplayWindows();
     }
   });
+});
+
+// Kill the FFmpeg child (and stop the frame pump) before the process exits
+// so no orphaned encoder is left holding the RTMPS connection.
+let streamQuitHandled = false;
+app.on("before-quit", (e) => {
+  if (streamQuitHandled) return;
+  streamQuitHandled = true;
+  e.preventDefault();
+  Promise.resolve(streamService?.shutdown())
+    .catch(() => {})
+    .finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

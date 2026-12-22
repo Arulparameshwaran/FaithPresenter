@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useMediaState, flatLayer, STAGE_W, STAGE_H } from "../../../shared/media";
+import { useMediaState, flatLayer, isLiveComp, STAGE_W, STAGE_H } from "../../../shared/media";
 import StageLayer from "./StageLayer";
 import "../transitions.css";
 import styles from "./MediaStage.module.css";
@@ -359,7 +359,7 @@ function EditOverlay({ layers, scale, onPatchGeom, onSelectShot, selectedShot })
  * editable: show drag/resize handles (control window only).
  */
 export default function MediaStage({
-  composition = "live",
+  composition = "localLive",
   fit = "fit",
   editable = false,
   onPatchGeom,
@@ -390,7 +390,7 @@ export default function MediaStage({
       ? `translate(-50%, -50%) scale(${sx}, ${sy})`
       : `translate(-50%, -50%) scale(${scale})`;
 
-  // Take transition (live composition only): diff the outgoing vs incoming
+  // Take transition (live compositions only): diff the outgoing vs incoming
   // layer stacks and animate ONLY the layers that changed — unchanged
   // layers stay put instead of the whole screen fading/sliding at once.
   // Layout effect: the swap must be applied in the same commit as the new
@@ -416,7 +416,7 @@ export default function MediaStage({
     const old = prevLayers.current;
     prevLayers.current = comp?.layers;
     clearTimeout(fadeTimer.current);
-    const type = composition === "live" ? state?.transition?.type : "cut";
+    const type = isLiveComp(composition) ? state?.transition?.type : "cut";
     const cls = TRANSITION_CLASS[type];
     const dur = state?.transition?.durationMs ?? 600;
     const incoming = comp?.layers || [];

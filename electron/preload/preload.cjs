@@ -74,9 +74,13 @@ contextBridge.exposeInMainWorld("mediaApi", {
   selectShot: (comp, layerId, shotId) => ipcRenderer.send("media:selectShot", comp, layerId, shotId),
   updateShot: (comp, layerId, shotId, patch) =>
     ipcRenderer.send("media:updateShot", comp, layerId, shotId, patch),
-  take: () => ipcRenderer.send("media:take"),
-  clearLive: () => ipcRenderer.send("media:clearLive"),
-  setProgramActive: (active) => ipcRenderer.send("media:setProgramActive", active),
+  take: (comp) => ipcRenderer.send("media:take", comp),
+  clearLive: (comp) => ipcRenderer.send("media:clearLive", comp),
+  setProgramActive: (program, active) => ipcRenderer.send("media:setProgramActive", program, active),
+  setDisplayProgram: (program) => ipcRenderer.send("media:setDisplayProgram", program),
+  setLiveTarget: (comp) => ipcRenderer.send("media:setLiveTarget", comp),
+  setOutputEnabled: (comp, enabled) => ipcRenderer.send("media:setOutputEnabled", comp, enabled),
+  setStreamSource: (source) => ipcRenderer.send("media:setStreamSource", source),
   restoreCompositions: (payload) => ipcRenderer.invoke("media:restoreCompositions", payload),
   setTransition: (patch) => ipcRenderer.send("media:setTransition", patch),
   timeBatch: (updates) => ipcRenderer.send("media:timeBatch", updates),
@@ -93,6 +97,23 @@ contextBridge.exposeInMainWorld("mediaApi", {
   closePreview: () => ipcRenderer.send("media:closePreview"),
   openLive: () => ipcRenderer.send("media:openLive"),
   closeLive: () => ipcRenderer.send("media:closeLive"),
+  openStreamLive: () => ipcRenderer.send("media:openStreamLive"),
+  closeStreamLive: () => ipcRenderer.send("media:closeStreamLive"),
   fullscreenLive: () => ipcRenderer.send("media:fullscreenLive"),
   focusMedia: () => ipcRenderer.send("media:focus"),
+});
+
+contextBridge.exposeInMainWorld("streamApi", {
+  getStatus: () => ipcRenderer.invoke("stream:getStatus"),
+  onStatus: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on("stream:status", listener);
+    return () => ipcRenderer.removeListener("stream:status", listener);
+  },
+  saveKey: (key, url) => ipcRenderer.invoke("stream:saveKey", { key, url }),
+  removeKey: () => ipcRenderer.invoke("stream:removeKey"),
+  saveSettings: (settings) => ipcRenderer.invoke("stream:saveSettings", settings),
+  start: (settings) => ipcRenderer.invoke("stream:start", settings),
+  stop: () => ipcRenderer.invoke("stream:stop"),
+  sendAudio: (pcm) => ipcRenderer.send("stream:audio", pcm),
 });

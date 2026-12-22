@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isLiveComp, LIVE_COMPS, draftForLive } from "../../electron/state/mediaStore.js";
 
 /**
  * Subscribe to the shared media/stage state broadcast by the main process.
@@ -48,4 +49,76 @@ export const STAGE_W = 1920;
 export const STAGE_H = 1080;
 
 // Shot-model helpers (pure functions, safe to bundle for renderer)
-export { flatLayer, activeShot } from "../../electron/state/mediaStore.js";
+export {
+  flatLayer,
+  activeShot,
+  MEDIA_COMPS,
+  LIVE_COMPS,
+  DRAFT_COMPS,
+  DRAFT_FOR_LIVE,
+  draftForLive,
+  isLiveComp,
+  isDraftComp,
+} from "../../electron/state/mediaStore.js";
+
+export const COMP_LABELS = {
+  preview: "Preview",
+  streamPreview: "Stream Preview",
+  localLive: "Local Live",
+  streamLive: "Stream Live",
+};
+
+/** True when an output is switched to media AND has a visible layer. */
+export function programOnAir(state, program = "localLive") {
+  return !!(
+    state?.programs?.[program] &&
+    (state?.[program]?.layers || []).some((l) => l.visible !== false)
+  );
+}
+
+/**
+ * Session output toggles (mediaStore.state.outputs — never persisted):
+ * a live output set to false is removed from the workspace for this
+ * session. The composition itself is untouched.
+ */
+export function outputEnabled(state, comp) {
+  if (!isLiveComp(comp)) return false;
+  return state?.outputs?.[comp] !== false;
+}
+
+/** Live outputs enabled this session, in LIVE_COMPS order. */
+export function enabledLiveComps(state) {
+  return LIVE_COMPS.filter((c) => outputEnabled(state, c));
+}
+
+/** True while streamLive mirrors localLive (streamSource "local"). */
+export function streamMirrorsLocal(state) {
+  return state?.streamSource === "local";
+}
+
+/**
+ * Draft feeding a live output. In stream-mirror mode streamLive has no
+ * independent deck — it follows localLive, so its draft is `preview`.
+ */
+export function draftForLiveOutput(state, comp) {
+  if (comp === "streamLive" && streamMirrorsLocal(state)) return "preview";
+  return draftForLive(comp);
+}
+
+/**
+ * Resolve displayProgram to an actual live comp for the physical displays.
+ * "selected" follows liveTarget — the output being edited in the workspace.
+ * Falls back to an enabled output when the resolved one is disabled.
+ */
+export function displayProgramComp(state) {
+  const dp = state?.displayProgram;
+  let comp = "localLive";
+  if (dp === "streamLive") comp = "streamLive";
+  else if (dp === "selected") {
+    comp = state?.liveTarget === "streamLive" ? "streamLive" : "localLive";
+  }
+  if (!outputEnabled(state, comp)) {
+    comp = enabledLiveComps(state)[0] || "localLive";
+  }
+  return comp;
+}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./AppMenu.module.css";
-import { useMediaState, mediaApi } from "../../../shared/media";
+import { useMediaState, mediaApi, programOnAir, COMP_LABELS, draftForLiveOutput, outputEnabled } from "../../../shared/media";
 import { HOTKEY_ACTIONS, getHotkeys, codeLabel } from "../media/hotkeys";
 
 function MenuItem({ item, onClose }) {
@@ -35,19 +35,15 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
   const media = useMediaState();
   const api = mediaApi();
 
-  const mediaOn = !!(
-    media?.programActive &&
-    (media.live?.layers || []).some((l) => l.visible !== false)
-  );
-
-  const toggleProgram = () => {
+  const toggleProgram = (comp = "localLive") => {
     if (!api) return;
-    if (mediaOn) {
-      api.setProgramActive(false);
+    if (programOnAir(media, comp)) {
+      api.setProgramActive(comp, false);
     } else {
-      const liveEmpty = !(media?.live?.layers || []).length;
-      if (liveEmpty && (media?.preview?.layers || []).length) api.take();
-      api.setProgramActive(true);
+      const liveEmpty = !(media?.[comp]?.layers || []).length;
+      const draft = draftForLiveOutput(media, comp);
+      if (liveEmpty && (media?.[draft]?.layers || []).length) api.take(comp);
+      api.setProgramActive(comp, true);
     }
   };
 
@@ -67,19 +63,55 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
     {
       title: "Program",
       items: [
-        { label: "Toggle program: Verses ↔ Lyrics", hint: "L", action: toggleProgram },
-        { label: "Take Preview → Live", hint: "Space", action: () => api?.take() },
-        { label: "Clear Live", action: () => api?.clearLive() },
+        // Outputs disabled for the session (workspace gear menu) are
+        // hidden here too — their compositions still exist for the stream
+        // capture path but have no program controls.
+        ...(outputEnabled(media, "localLive")
+          ? [
+              {
+                label: `Toggle ${COMP_LABELS.localLive}: Verses ↔ Lyrics`,
+                hint: "L",
+                checked: programOnAir(media, "localLive"),
+                action: () => toggleProgram("localLive"),
+              },
+            ]
+          : []),
+        ...(outputEnabled(media, "streamLive")
+          ? [
+              {
+                label: `Toggle ${COMP_LABELS.streamLive}: Verses ↔ Media`,
+                checked: programOnAir(media, "streamLive"),
+                action: () => toggleProgram("streamLive"),
+              },
+            ]
+          : []),
+        { sep: true },
+        ...(outputEnabled(media, "localLive")
+          ? [
+              { label: "Take Preview → Local Live", hint: "Space", action: () => api?.take("localLive") },
+              { label: "Clear Local Live", action: () => api?.clearLive("localLive") },
+            ]
+          : []),
+        ...(outputEnabled(media, "streamLive")
+          ? [
+              { label: "Take Preview → Stream Live", action: () => api?.take("streamLive") },
+              { label: "Clear Stream Live", action: () => api?.clearLive("streamLive") },
+            ]
+          : []),
         { sep: true },
         {
           label: media?.windows?.preview ? "Close Preview monitor" : "Open Preview monitor",
           action: () => (media?.windows?.preview ? api?.closePreview() : api?.openPreview()),
         },
         {
-          label: media?.windows?.live ? "Close Live monitor" : "Open Live monitor",
-          action: () => (media?.windows?.live ? api?.closeLive() : api?.openLive()),
+          label: media?.windows?.localLive ? "Close Local Live monitor" : "Open Local Live monitor",
+          action: () => (media?.windows?.localLive ? api?.closeLive() : api?.openLive()),
         },
-        { label: "Fullscreen Live monitor", action: () => api?.fullscreenLive() },
+        {
+          label: media?.windows?.streamLive ? "Close Stream Live monitor" : "Open Stream Live monitor",
+          action: () => (media?.windows?.streamLive ? api?.closeStreamLive() : api?.openStreamLive()),
+        },
+        { label: "Fullscreen Local Live monitor", action: () => api?.fullscreenLive() },
         { label: "Open media editor window", action: () => api?.focusMedia() },
       ],
     },
@@ -93,6 +125,7 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
         { label: "History", hint: "Y", disabled: workspace !== "verses", action: () => onPanel?.("history") },
         { label: "Text slides", disabled: workspace !== "verses", action: () => onPanel?.("text") },
         { label: "Display settings", action: () => onPanel?.("settings") },
+        { label: "Stream settings…", action: () => onPanel?.("stream") },
         { sep: true },
         {
           label: "Rebind keyboard shortcuts…",
@@ -115,11 +148,16 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
           action: () => (media?.windows?.preview ? api?.closePreview() : api?.openPreview()),
         },
         {
-          label: media?.windows?.live ? "Live monitor (open)" : "Live monitor",
-          checked: !!media?.windows?.live,
-          action: () => (media?.windows?.live ? api?.closeLive() : api?.openLive()),
+          label: media?.windows?.localLive ? "Local Live monitor (open)" : "Local Live monitor",
+          checked: !!media?.windows?.localLive,
+          action: () => (media?.windows?.localLive ? api?.closeLive() : api?.openLive()),
         },
-        { label: "Fullscreen Live monitor", action: () => api?.fullscreenLive() },
+        {
+          label: media?.windows?.streamLive ? "Stream Live monitor (open)" : "Stream Live monitor",
+          checked: !!media?.windows?.streamLive,
+          action: () => (media?.windows?.streamLive ? api?.closeStreamLive() : api?.openStreamLive()),
+        },
+        { label: "Fullscreen Local Live monitor", action: () => api?.fullscreenLive() },
       ],
     },
     {

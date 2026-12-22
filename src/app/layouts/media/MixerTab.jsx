@@ -1,3 +1,4 @@
+import { COMP_LABELS } from "../../../shared/media";
 import styles from "./MediaLayout.module.css";
 
 const TYPE_ICON = { audio: "AUD", video: "VID", camera: "CAM", mic: "MIC" };
@@ -28,7 +29,7 @@ export default function MixerTab({ comp, layers, onPatchShot, onSelectShot }) {
       {/* Channel strips */}
       {sources.length === 0 && (
         <div className={styles.empty}>
-          No audio sources in {String(comp).toUpperCase()}
+          No audio sources in {COMP_LABELS[comp] || String(comp).toUpperCase()}
         </div>
       )}
       {sources.map(({ layer, shot }) => {

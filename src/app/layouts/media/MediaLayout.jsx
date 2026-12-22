@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMediaState, mediaApi } from "../../../shared/media";
+import { useMediaState, mediaApi, isLiveComp, isDraftComp, programOnAir, COMP_LABELS, draftForLiveOutput, outputEnabled, enabledLiveComps } from "../../../shared/media";
+import { useStreamState } from "../../../shared/stream";
+import { localOutputStatus, streamOutputStatus } from "../../../shared/outputStatus";
 import MediaStage from "../mediaout/MediaStage";
 import LevelMeter from "./LevelMeter";
 import * as bus from "./audioBus";
-import { TransitionControls, LiveDock } from "./MonitorDock";
+import { TransitionControls, LiveDock, OutputSelector, StatusChip } from "./MonitorDock";
 import LayerList from "./LayerList";
 import ShotProps from "./ShotProps";
 import MixerTab from "./MixerTab";
@@ -23,7 +25,8 @@ const PROPS_W_KEY = "fp-props-width";
 const PROPS_W_MIN = 220;
 const PROPS_W_MAX = 560;
 const MON_RATIO_KEY = "fp-monitor-ratio";
-const MON_MIN_W = 200; // px — each monitor keeps at least this much width
+const MON_MIN_W = 200; // px — preview monitor keeps at least this much width
+const LIVE_GROUP_MIN_W = 520; // px — local + stream monitors and their meters
 
 function loadPropsWidth() {
   try {
@@ -51,10 +54,10 @@ const isMediaShot = (s) =>
  * time and loop for the selected media shot — or the topmost media shot
  * when nothing is selected. Preview plays its own clock Wirecast-style
  * (monitor it via the headphone toggle on its meter strip); Take carries
- * the position to live. Patches always target the "preview" composition.
+ * the position to live. Patches always target the selected output's draft composition.
  */
-function PreviewTransport({ state, selShot, onPatch }) {
-  const layers = state?.preview?.layers || [];
+function PreviewTransport({ state, comp, selShot, onPatch }) {
+  const layers = state?.[comp]?.layers || [];
   let layer = null;
   let shot = null;
   if (selShot?.layerId) {
@@ -143,6 +146,16 @@ function PreviewTransport({ state, selShot, onPatch }) {
 function MonitorAudioButton({ scope }) {
   const [mon, setMon] = useState(() => bus.getMonitorScope());
   const on = mon === scope;
+  const scopeName =
+    scope === "localLive"
+      ? "local live"
+      : scope === "streamLive"
+        ? "stream live"
+        : scope === "streamPreview"
+          ? "stream preview"
+          : scope === "preview"
+            ? "preview"
+            : scope;
   const toggle = () => {
     const next = on ? "" : scope;
     bus.setMonitorScope(next);
@@ -155,8 +168,8 @@ function MonitorAudioButton({ scope }) {
       onClick={toggle}
       title={
         on
-          ? `Monitoring ${scope} — click to mute`
-          : `Monitor ${scope} audio (switches monitoring away from the other scope)`
+          ? `Monitoring ${scopeName} — click to mute`
+          : `Monitor ${scopeName} audio (switches monitoring away from the other outputs)`
       }
     >
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -167,7 +180,7 @@ function MonitorAudioButton({ scope }) {
   );
 }
 
-function Monitor({ label, tone, onAir, editing, onSelect, footer, children }) {
+function Monitor({ label, tone, onAir, status, editing, onSelect, footer, children }) {
   return (
     <div
       className={`${styles.monitor} ${styles[`monitor_${tone}`]} ${editing ? styles.monitorActive : ""}`}
@@ -176,6 +189,7 @@ function Monitor({ label, tone, onAir, editing, onSelect, footer, children }) {
     >
       <div className={styles.monitorLabel}>
         <span className={styles.monitorTag} data-tone={tone}>{label}</span>
+        <StatusChip status={status} />
         {onAir && <span className={styles.onAir}>ON AIR</span>}
       </div>
       <div className={styles.screen}>{children}</div>
@@ -186,13 +200,36 @@ function Monitor({ label, tone, onAir, editing, onSelect, footer, children }) {
 
 export default function MediaLayout({ embedded = false }) {
   const state = useMediaState();
+  const streamState = useStreamState();
   const [editing, setEditing] = useState("preview"); // which composition the panels edit
+  // Which live output the right-hand monitor shows/edits. Independent of
+  // displayProgram — the physical projectors are routed separately via the
+  // "On screen" button in the output bar (displayProgram). livePick is the
+  // operator's choice; liveTarget falls back to an enabled output when the
+  // pick (or the persisted store target) was disabled for this session.
+  const [livePick, setLivePick] = useState("localLive");
+  const liveTarget = outputEnabled(state, livePick)
+    ? livePick
+    : outputEnabled(state, state?.liveTarget)
+      ? state.liveTarget
+      : enabledLiveComps(state)[0] || "localLive";
+  const liveTargetRef = useRef(liveTarget);
   const [selShot, setSelShot] = useState(null); // { layerId, shotId }
   const [paneTab, setPaneTab] = useState("props"); // props | mixer | songs — left column tabs
   const api = mediaApi();
 
   const comp = state?.[editing];
   const layers = useMemo(() => comp?.layers || [], [comp?.layers]);
+  const liveTone = liveTarget === "streamLive" ? "stream" : "live";
+  const liveStatus =
+    liveTarget === "streamLive"
+      ? streamOutputStatus(streamState)
+      : localOutputStatus(state, liveTarget);
+  // Each live output has its OWN draft: preview feeds Local Live,
+  // streamPreview feeds Stream Live (in stream-mirror mode streamLive
+  // shares the preview draft). The output selector swaps which draft the
+  // PREVIEW monitor shows and which draft the editor modifies.
+  const draftComp = draftForLiveOutput(state, liveTarget);
 
   const selLayer = layers.find((l) => l.id === selShot?.layerId) || null;
   const selShotObj = selShot
@@ -239,8 +276,6 @@ export default function MediaLayout({ embedded = false }) {
     setSelShot({ layerId, shotId });
   };
 
-  const take = () => api?.take();
-
   // Songs → stage: sections become text shots (one shot per section) in
   // PREVIEW, so Take advances section-by-section like any other deck.
   // section === null sends every section. dest comes from the Songs panel's
@@ -255,10 +290,10 @@ export default function MediaLayout({ embedded = false }) {
   //                                  at the bottom of the stack
   const sendSongToPreview = async (song, section = null, dest = null) => {
     if (!api?.addShot) return;
-    const previewLayers = state?.preview?.layers || [];
+    const draftLayers = state?.[draftComp]?.layers || [];
     let layerId = null;
     if (dest?.kind === "layer") {
-      const layer = previewLayers.find((l) => l.id === dest.layerId);
+      const layer = draftLayers.find((l) => l.id === dest.layerId);
       if (layer) {
         layerId = layer.id;
         if (dest.mode === "replaceText") {
@@ -267,7 +302,7 @@ export default function MediaLayout({ embedded = false }) {
             if (s.type === "text") {
               // removeShot is fire-and-forget; IPC ordering guarantees the
               // removals are processed before the addShot invokes below.
-              api.removeShot("preview", layerId, s.id);
+              api.removeShot(draftComp, layerId, s.id);
               removed.add(s.id);
             }
           }
@@ -286,17 +321,17 @@ export default function MediaLayout({ embedded = false }) {
     if (!layerId) {
       if (dest?.kind === "new") {
         const { layerId: nid } = await api.addEmptyLayer(
-          "preview",
+          draftComp,
           dest.name || "Songs",
           dest.index ?? null
         );
         layerId = nid;
       } else {
-        layerId = previewLayers.find(
+        layerId = draftLayers.find(
           (l) => (l.name || "").toLowerCase() === "songs"
         )?.id;
         if (!layerId) {
-          const { layerId: nid } = await api.addEmptyLayer("preview", "Songs");
+          const { layerId: nid } = await api.addEmptyLayer(draftComp, "Songs");
           layerId = nid;
         }
       }
@@ -308,7 +343,7 @@ export default function MediaLayout({ embedded = false }) {
       // lyrics. The shot covers the whole stage: text sits directly on the
       // panel with no box bounds, and "fill" auto-fit scales the lyrics to
       // the screen — dragging the (full-screen) box edges still resizes text.
-      lastShotId = await api.addShot("preview", layerId, {
+      lastShotId = await api.addShot(draftComp, layerId, {
         type: "text",
         name: `${song.title} — ${s.label}`,
         text: s.lines.join("\n"),
@@ -320,8 +355,8 @@ export default function MediaLayout({ embedded = false }) {
       });
     }
     if (lastShotId) {
-      api.selectShot("preview", layerId, lastShotId);
-      setEditing("preview");
+      api.selectShot(draftComp, layerId, lastShotId);
+      setEditing(draftComp);
       setSelShot({ layerId, shotId: lastShotId });
       setPaneTab("props");
     }
@@ -353,11 +388,59 @@ export default function MediaLayout({ embedded = false }) {
     }
   };
 
+  // "On screen" button: cycles the physical displays through LOCAL LIVE →
+  // STREAM LIVE → SELECTED (follow the output being edited here). The label
+  // always shows the current routing state.
+  const displayProgram = ["localLive", "streamLive", "selected"].includes(state?.displayProgram)
+    ? state.displayProgram
+    : "localLive";
+  const cycleDisplayProgram = () => {
+    // Cycle through the outputs enabled this session, then "selected".
+    const order = [...enabledLiveComps(state), "selected"];
+    api?.setDisplayProgram(order[(order.indexOf(displayProgram) + 1) % order.length]);
+  };
+
+  // Output selector: pick which live output the right-hand monitor shows.
+  // The editor always targets that output's DRAFT (preview -> Local Live,
+  // streamPreview -> Stream Live) — live compositions change only through
+  // Take/Clear, never by editing them directly. Preview stays reachable
+  // via its own monitor.
+  const selectOutput = (comp) => {
+    if (comp !== "localLive" && comp !== "streamLive") return;
+    if (!outputEnabled(state, comp)) return;
+    setLivePick(comp);
+    liveTargetRef.current = comp;
+    api?.setLiveTarget(comp);
+    setEditing(draftForLiveOutput(state, comp));
+    // Shot/layer ids are per-composition — a selection from the other
+    // output's deck would not resolve here.
+    setSelShot(null);
+  };
+
+  // Keep the pick/editing target in sync with the effective liveTarget:
+  // disabling the selected output (or the persisted target) falls back to
+  // an enabled one, and the editor always shows that output's draft.
+  // Adjust-state-during-render (same pattern as DisplayLayout's transition
+  // swap) — these are derived-state corrections, not effects.
+  const [prevLive, setPrevLive] = useState(liveTarget);
+  if (prevLive !== liveTarget) {
+    setPrevLive(liveTarget);
+    if (livePick !== liveTarget) setLivePick(liveTarget);
+  }
+  const [prevDraft, setPrevDraft] = useState(draftComp);
+  if (prevDraft !== draftComp) {
+    setPrevDraft(draftComp);
+    setEditing(draftComp);
+  }
+  useEffect(() => {
+    liveTargetRef.current = liveTarget;
+  }, [liveTarget]);
+
   // Shared shot-activation path for the deck, monitors and hotkeys.
   const handleSelectShot = (compName, layerId, shotId) => {
     api?.selectShot(compName, layerId, shotId);
     setSelShot({ layerId, shotId });
-    if (compName === "preview" && autoLiveRef.current) api?.take();
+    if (isDraftComp(compName) && autoLiveRef.current) api?.take(liveTargetRef.current);
   };
 
   // The hotkey editor is launched from the app menu (View → Rebind…)
@@ -381,9 +464,12 @@ export default function MediaLayout({ embedded = false }) {
     if (!pw || !lw) return;
     const left = pw.getBoundingClientRect().left;
     const total = lw.getBoundingClientRect().right - left;
-    if (total <= MON_MIN_W * 2) return;
+    if (total <= MON_MIN_W + LIVE_GROUP_MIN_W) return;
     const move = (ev) => {
-      const w = Math.max(MON_MIN_W, Math.min(total - MON_MIN_W, ev.clientX - left));
+      const w = Math.max(
+        MON_MIN_W,
+        Math.min(total - LIVE_GROUP_MIN_W, ev.clientX - left)
+      );
       setMonRatio(w / total);
     };
     const up = () => {
@@ -442,27 +528,27 @@ export default function MediaLayout({ embedded = false }) {
         const shotId = selShot?.shotId || layer?.activeShot || null;
         switch (action) {
           case "take": {
+            const target = liveTargetRef.current;
             const shot = shotId ? layer?.shots?.find((s) => s.id === shotId) : null;
             const isMediaShot =
               shot &&
               (shot.type === "video" || shot.type === "audio") &&
               shot.media?.path;
             if (!isMediaShot) {
-              api?.take();
+              api?.take(target);
               break;
             }
-            if (editing === "live") {
-              // Space while editing LIVE on a media shot = transport:
-              // pause/resume playback (never takes — you're on live).
-              api?.updateShot("live", layer.id, shot.id, {
+            if (isLiveComp(editing)) {
+              // Space while editing a live output on a media shot = transport:
+              // pause/resume playback on THAT output (never takes).
+              api?.updateShot(editing, layer.id, shot.id, {
                 playback: { playing: !shot.playback?.playing },
               });
             } else {
-              // Preview: Space always TAKES. Media shots resume playing
-              // on live after the take; pausing live first would make the
-              // first press look like it did nothing.
-              api?.take();
-              api?.updateShot("live", layer.id, shot.id, {
+              // Preview: Space always TAKES to the selected output. Media
+              // shots resume playing there after the take.
+              api?.take(target);
+              api?.updateShot(target, layer.id, shot.id, {
                 playback: { playing: true },
               });
             }
@@ -494,7 +580,7 @@ export default function MediaLayout({ embedded = false }) {
                 : (cur + dir + shots.length) % shots.length;
             api?.selectShot(editing, layer.id, shots[i].id);
             setSelShot({ layerId: layer.id, shotId: shots[i].id });
-            if (editing === "preview" && autoLiveRef.current) api?.take();
+            if (isDraftComp(editing) && autoLiveRef.current) api?.take(liveTargetRef.current);
             break;
           }
           default:
@@ -570,7 +656,7 @@ export default function MediaLayout({ embedded = false }) {
             {paneTab === "songs" ? (
               <SongsPanel
                 onSendToStage={sendSongToPreview}
-                layers={state?.preview?.layers}
+                layers={state?.[draftComp]?.layers}
               />
             ) : paneTab === "mixer" ? (
               <MixerTab
@@ -608,9 +694,9 @@ export default function MediaLayout({ embedded = false }) {
         />
 
         <div className={styles.vizStrip}>
-          <div className={styles.vizLabel} data-tone="preview">PREVIEW</div>
-          <LevelMeter scope="preview" />
-          <MonitorAudioButton scope="preview" />
+          <div className={styles.vizLabel} data-tone={draftComp === "streamPreview" ? "stream" : "preview"}>{draftComp === "streamPreview" ? "STREAM PREVIEW" : "PREVIEW"}</div>
+          <LevelMeter scope={draftComp} />
+          <MonitorAudioButton scope={draftComp} />
         </div>
 
         <div
@@ -619,22 +705,23 @@ export default function MediaLayout({ embedded = false }) {
           style={{ flexGrow: monRatio }}
         >
         <Monitor
-          label="PREVIEW"
-          tone="preview"
-          editing={editing === "preview"}
-          onSelect={() => setEditing("preview")}
+          label={COMP_LABELS[draftComp] || "PREVIEW"}
+          tone={draftComp === "streamPreview" ? "stream" : "preview"}
+          editing={editing === draftComp}
+          onSelect={() => setEditing(draftComp)}
           footer={
             <div className={styles.monitorBar} onClick={(e) => e.stopPropagation()}>
               <PreviewTransport
                 state={state}
+                comp={draftComp}
                 selShot={selShot}
                 onPatch={(layerId, shotId, p) =>
-                  api?.updateShot("preview", layerId, shotId, p)
+                  api?.updateShot(draftComp, layerId, shotId, p)
                 }
               />
               <label
                 className={styles.chk}
-                title="AutoLive — selecting a shot in Preview takes the composition live immediately"
+                title="AutoLive — selecting a shot in Preview takes the selected output immediately"
               >
                 <input type="checkbox" checked={autoLive} onChange={toggleAutoLive} />
                 AutoLive
@@ -644,16 +731,16 @@ export default function MediaLayout({ embedded = false }) {
           }
         >
           <MediaStage
-            composition="preview"
+            composition={draftComp}
             fit="fill"
-            editable={editing === "preview"}
-            selectedShot={editing === "preview" ? selShot : null}
+            editable={editing === draftComp}
+            selectedShot={editing === draftComp ? selShot : null}
             onPatchGeom={(id, geom, shotId) =>
               shotId
                 ? api?.updateShot(editing, id, shotId, { geom })
                 : api?.updateLayer(editing, id, geom)
             }
-            onSelectShot={(layerId, shotId) => handleSelectShot("preview", layerId, shotId)}
+            onSelectShot={(layerId, shotId) => handleSelectShot(draftComp, layerId, shotId)}
           />
         </Monitor>
         </div>
@@ -661,41 +748,51 @@ export default function MediaLayout({ embedded = false }) {
         <div
           className={styles.monResize}
           onPointerDown={onMonResizeDown}
-          title="Drag to resize preview / live"
+          title="Drag to resize preview / outputs"
         />
 
         <div
           ref={liveWrapRef}
-          className={styles.monitorWrap}
+          className={styles.liveGroup}
           style={{ flexGrow: 1 - monRatio }}
         >
-        <Monitor
-          label="LIVE"
-          tone="live"
-          onAir={!!state?.programActive}
-          editing={editing === "live"}
-          onSelect={() => setEditing("live")}
-          footer={<LiveDock onTake={take} hotkeys={hotkeys} />}
-        >
-          <MediaStage
-            composition="live"
-            fit="fill"
-            editable={editing === "live"}
-            selectedShot={editing === "live" ? selShot : null}
-            onPatchGeom={(id, geom, shotId) =>
-              shotId
-                ? api?.updateShot(editing, id, shotId, { geom })
-                : api?.updateLayer(editing, id, geom)
-            }
-            onSelectShot={(layerId, shotId) => handleSelectShot("live", layerId, shotId)}
+          <OutputSelector
+            state={state}
+            streamState={streamState}
+            liveTarget={liveTarget}
+            displayProgram={displayProgram}
+            onToggleDisplay={cycleDisplayProgram}
+            onSelect={selectOutput}
           />
-        </Monitor>
-        </div>
-
-        <div className={styles.vizStrip}>
-          <div className={styles.vizLabel} data-tone="live">LIVE</div>
-          <LevelMeter scope="live" />
-          <MonitorAudioButton scope="live" />
+          <div className={styles.liveBody}>
+            <div className={styles.vizStrip}>
+              <div className={styles.vizLabel} data-tone={liveTone}>
+                {liveTarget === "streamLive" ? "STREAM" : "LOCAL"}
+              </div>
+              <LevelMeter scope={liveTarget} />
+              <MonitorAudioButton scope={liveTarget} />
+            </div>
+            <div className={styles.monitorWrap}>
+              <Monitor
+                label={COMP_LABELS[liveTarget] || liveTarget}
+                tone={liveTone}
+                onAir={programOnAir(state, liveTarget)}
+                status={liveStatus}
+                editing={false}
+                onSelect={() => setEditing(draftComp)}
+                footer={<LiveDock comp={liveTarget} state={state} />}
+              >
+                <MediaStage
+                  composition={liveTarget}
+                  fit="fill"
+                  editable={false}
+                  selectedShot={null}
+                  onPatchGeom={() => {}}
+                  onSelectShot={() => {}}
+                />
+              </Monitor>
+            </div>
+          </div>
         </div>
       </div>
 

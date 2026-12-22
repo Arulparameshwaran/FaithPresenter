@@ -10,7 +10,7 @@ program is on air.
 | Process | Files | Role |
 |---|---|---|
 | Main | `electron/main/main.js` | Owns both stores, all IPC, window creation, persistence, local media HTTP server |
-| Preload | `electron/preload/preload.cjs` | Exposes `window.presenter`, `window.bibleApi`, `window.mediaApi`, `window.appApi` via contextBridge |
+| Preload | `electron/preload/preload.cjs` | Exposes `window.presenter`, `window.bibleApi`, `window.mediaApi`, `window.streamApi`, `window.appApi` via contextBridge |
 | Renderer | `src/` | Dumb consumers — windows subscribe to broadcast state and send intents |
 
 State never lives in renderers: main-process stores are the single source of
@@ -21,9 +21,10 @@ truth and broadcast `presenter:state` / `media:state` to every window.
 | Route | Component | Purpose |
 |---|---|---|
 | `control` | `ControlLayout` | The one editor window — top nav + menu bar + workspace tabs (Verses / Lyrics) |
-| `display` | `DisplayLayout` | Fullscreen per monitor; shows bible canvas or media LIVE, crossfaded |
+| `display` | `DisplayLayout program="auto"` | Fullscreen per monitor (max 2 screens); follows `state.displayProgram` — shows bible canvas or the selected live media program (localLive or streamLive), crossfaded |
+| `stream` | `DisplayLayout program="streamLive"` | Stream-capture window; shows bible canvas or stream media program. Hidden fallback (`createStreamCaptureWindow()`) is the FFmpeg frame source; the user-toggleable `createStreamLiveWindow()` (`media:openStreamLive`/`media:closeStreamLive`, `state.windows.streamLive`) renders the same route visibly and doubles as the capture target while open |
 | `media` | `MediaLayout` | Lazy standalone media editor (via `media:focus` IPC only) |
-| `media-preview` / `media-live` | `MediaStage` | Pop-out program monitors for OBS/window capture |
+| `media-preview` / `media-live` / `media-stream` | `MediaStage` | Pop-out program monitors for OBS/window capture |
 
 Window creation: `electron/windows/{controlWindow,displayWindow,mediaWindow}.js`.
 
@@ -37,7 +38,11 @@ Window creation: `electron/windows/{controlWindow,displayWindow,mediaWindow}.js`
 - **Always boots fresh**: slide `null`, no history
 
 ### `electron/state/mediaStore.js` — media program
-- Two compositions: `preview` (draft) and `live` (program)
+- Four compositions: `preview` + `streamPreview` (one draft per live output)
+  and `localLive` (physical displays) + `streamLive` (hidden stream capture).
+  `take(localLive)` sources `preview`; `take(streamLive)` sources
+  `streamPreview` (`DRAFT_FOR_LIVE`). `programs.localLive` /
+  `programs.streamLive` independently choose media-vs-bible on each output.
 - Model: **LAYER** = track (position/visibility/order/name) owning **SHOTS** of
   mixed types (`image|video|text|audio|camera|mic`); exactly one shot per layer
   is `activeShot`. `flatLayer()` resolves the effective render shape.
@@ -46,10 +51,10 @@ Window creation: `electron/windows/{controlWindow,displayWindow,mediaWindow}.js`
   and crop (`cropTop/Right/Bottom/Left`) for visual types.
 - Key methods: `addLayer`, `addEmptyLayer`, `updateLayer`, `removeLayer`,
   `duplicateLayer`, `moveLayer`, `addShot`, `duplicateShot`, `removeShot`,
-  `moveShot`, `selectShot`, `updateShot`, `take()` (preview→live, bumps
-  `takeSeq`), `clearLive()`, `setProgramActive()`, `setTransition()`,
+  `moveShot`, `selectShot`, `updateShot`, `take(comp)` (that output's draft→live, bumps that comp's `takeSeq`), `clearLive(comp)`,
+  `setProgramActive(comp, active)`, `setTransition()`,
   `restoreCompositions()` (display presets), `applyTimeUpdates()` (engine clock)
-- **Always boots fresh**: empty 4-track deck, `programActive:false`;
+- **Always boots fresh**: empty 4-track decks, both `programs` flags false;
   only `transition` and window flags restore. Persisted to
   `userData/media-settings.json` during the session.
 - `transition.type`: `cut | fade | slide-{left,right,up,down} | wipe-{...}`
@@ -64,6 +69,10 @@ Window creation: `electron/windows/{controlWindow,displayWindow,mediaWindow}.js`
 | `mediaFiles.js` | `pickMediaFile(kind)`, `pickTextFile()` native dialogs |
 | `apiBible.js` | `resolveBibleId()`, `getChapterVerses()` — online Bible API |
 | `customBibles.js` | `listCustomBibles()`, `importBible()`, `readLocalIndex()`, `readLocalBook()` — user-imported JSON Bibles in `userData/bibles/` |
+| `songs.js` | User song library in `userData/songs.json` |
+| `streamService.js` | YouTube Live FFmpeg lifecycle (states, retries, progress parsing, sanitization) |
+| `streamCredentials.js` | safeStorage-encrypted stream key in `userData/stream-credentials.json` |
+| `streamSources.js` | Stream settings validation + FFmpeg arg builders + program frame pump |
 
 ## IPC surface (preload → main)
 
@@ -75,6 +84,10 @@ Window creation: `electron/windows/{controlWindow,displayWindow,mediaWindow}.js`
   openPreview/closePreview/openLive/closeLive/focusMedia/fullscreenLive
 - `app:*` — quit, reload, minimize, toggleFullscreen, toggleAlwaysOnTop,
   getVersion (menu-bar window controls)
+- `stream:*` — getStatus, saveKey, removeKey, saveSettings, start, stop;
+  `stream:status` push broadcasts. Control ops are sender-guarded to the
+  control/media windows; status is readable everywhere but carries no key
+  material (masked last-4 hint only)
 
 ## Renderer component tree
 
@@ -92,28 +105,30 @@ ControlLayout            grid: nav / menu / contextual bar / content / status
 ├─ StatusBar             translation · location · now-showing chip
 ├─ SettingsPanel         display settings + presets (slides, fonts, colors,
 │                        background, idle screen, animations, bible imports)
+│                        + Stream tab (YouTube Live key/quality/start-stop)
 ├─ HistoryPanel          session recall list
 ├─ TextPanel             custom title+lines slide editor
 ├─ MediaLayout (embedded) lyrics workspace — see below
-└─ MediaEngine           always-mounted audio/clock authority (both comps)
+└─ MediaEngine           always-mounted audio/clock authority (all comps)
 ```
 
 ### Media workspace — `src/app/layouts/media/`
 
 ```
-MediaLayout              grid: MediaToolbar / stage row / LayerList deck
-├─ MediaToolbar          Preview|Live edit seg, Transition+FX, TAKE LIVE,
-│                        Clear Live, Keys, program switch, monitor pop-outs
+MediaLayout              grid: props/mixer/songs column / stage row / LayerList deck
+├─ monitors              PREVIEW | LOCAL LIVE | STREAM LIVE, each with its own
+│                        meter strip, edit target, take/clear/program controls
 ├─ ShotProps             per-shot property editor (file, fit, transport,
 │                        color grade, crop, text style, geometry, mic)
 ├─ LayerList             bottom deck — one band per layer, shot chips
 │                        (drag reorder, type picker, per-layer settings bar)
 ├─ HotkeyEditor          modal to rebind hotkeys.js actions
-├─ LevelMeter            vertical segmented dB meter strips (preview/live)
+├─ LevelMeter            vertical segmented dB meter strips (preview/streamPreview/localLive/streamLive)
 ├─ MediaEngine           owns playback clocks → media:timeBatch ~4Hz;
-│                        routes LIVE audio through audioBus "live" scope
-└─ audioBus.js           WebAudio: live (gain→EQ→reverb→analyser→out) and
-                        preview (gain→analyser→0-gain) scopes
+│                        routes each live output through its own audioBus scope
+└─ audioBus.js           WebAudio: preview + streamPreview + localLive + streamLive scopes
+                        (program buses feed meters/stream tap; one monitor gate
+                        chooses what the operator hears)
 ```
 
 ### Stage renderer — `src/app/layouts/mediaout/` (shared by all windows)
@@ -149,10 +164,10 @@ Global (ControlLayout) + media (MediaLayout) actions share one map:
 
 | Action | Default | Scope |
 |---|---|---|
-| `programToggle` | L | verses↔lyrics ON AIR only |
+| `programToggle` | L | local program verses↔lyrics ON AIR only |
 | `workspaceToggle` | T | editor workspace Verses↔Lyrics |
 | `panelCycle` | Y | side panels History→Text→Settings (verses) |
-| `take` | Space | preview→live |
+| `take` | Space | selected output's draft→that live output |
 | `duplicateShot` | D | — |
 | `deleteShot` | Del | — |
 | `duplicateLayer` | — | — |
@@ -177,11 +192,13 @@ Arrow keys nudge selected shot geometry (Shift=×10) in the media workspace.
 1. User clicks a verse → `VersesPanel` → `presenter.showVerse()` →
    `PresenterStore.setSlide()` → broadcast → `PresentationCanvas` animates it
    on every display window.
-2. User hits TAKE → `mediaApi.take()` → `MediaStore.take()` copies
-   preview→live, bumps `takeSeq` → broadcast → `MediaStage` plays the
-   configured transition; `MediaEngine` keeps clocks ticking.
-3. `L`/menu → `setProgramActive(true)` → `DisplayLayout` swaps
-   `PresentationCanvas` → `MediaStage(live)` with the transition effect.
+2. User hits TAKE on an output → `mediaApi.take(comp)` → `MediaStore.take(comp)`
+   copies that output's draft→live, bumps only that comp's `takeSeq` →
+   broadcast → that `MediaStage` plays the configured transition;
+   `MediaEngine` keeps that output's clocks ticking.
+3. `L`/menu or the output's Media/Verses button → `setProgramActive(comp, true)`
+   → that `DisplayLayout` swaps `PresentationCanvas` → `MediaStage(comp)`
+   with the transition effect; the other output is unchanged.
 4. Persistence: stores auto-save (debounced) to `userData/*.json`; presets
    snapshot settings + compositions via `display-presets.json`.
 

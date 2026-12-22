@@ -1,0 +1,566 @@
+import { spawn } from "node:child_process";
+import { accessSync, constants, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { app } from "electron";
+import {
+  credentialStatus,
+  getStreamKey,
+  getStreamUrl,
+} from "./streamCredentials.js";
+import {
+  DEFAULT_STREAM_SETTINGS,
+  sanitizeStreamSettings,
+  testcardInputArgs,
+  createProgramSource,
+  encoderOutputArgs,
+} from "./streamSources.js";
+
+/**
+ * YouTube Live streaming service — owns the FFmpeg child process and its
+ * lifecycle. Runs entirely in the main process; renderers only ever see
+ * the sanitized status snapshot (never the stream key or raw ffmpeg args).
+ *
+ * States: offline → connecting → live ⇄ reconnecting → stopping → offline,
+ * with error on failure. "live" is only reported once FFmpeg's progress
+ * stream shows frames actually flowing — process spawn alone is not enough.
+ */
+
+const MAX_ATTEMPTS = 3; // initial try + 2 reconnects
+const RETRY_DELAYS_MS = [2000, 5000, 10000];
+const CONNECT_TIMEOUT_MS = 25000;
+const KILL_GRACE_MS = 4000;
+const EMIT_INTERVAL_MS = 500;
+// Program audio arrives as ~85 ms Float32 chunks (~32 KB each, ~384 KB/s).
+// stdin fd 3 is only fed for the "program" source; anything larger than a
+// single chunk is rejected, and writes are dropped once ffmpeg falls more
+// than ~2.7 s behind so a stalled encoder can't grow an unbounded queue.
+const MAX_AUDIO_CHUNK_BYTES = 256 * 1024;
+const AUDIO_STDIN_CAP_BYTES = 1024 * 1024;
+
+/** Protocol-evidence flags collected from ffmpeg's RTMP/TCP debug logs. */
+function freshLink() {
+  return { tcp: false, rtmpHandshake: false, connectAck: false, publishSent: false };
+}
+
+/**
+ * Furthest ingest stage with positive evidence. NOTE: even "transmitting"
+ * only proves ffmpeg is writing to the socket at speed — FFmpeg does not
+ * surface YouTube's NetStream.Publish.Start acknowledgement, so remote
+ * ingest is never "confirmed" programmatically. YouTube Studio is ground
+ * truth.
+ */
+function ingestLevel(link, transmitting) {
+  if (transmitting) return "transmitting";
+  if (link.publishSent) return "publish-sent";
+  if (link.connectAck) return "connect-ack";
+  if (link.rtmpHandshake) return "rtmp-handshake";
+  if (link.tcp) return "tcp-connected";
+  return "connecting";
+}
+
+function settingsPath() {
+  return path.join(app.getPath("userData"), "stream-settings.json");
+}
+
+function loadSettings() {
+  try {
+    const raw = JSON.parse(readFileSync(settingsPath(), "utf8"));
+    return sanitizeStreamSettings({ ...DEFAULT_STREAM_SETTINGS, ...raw });
+  } catch {
+    return { ...DEFAULT_STREAM_SETTINGS };
+  }
+}
+
+function saveSettingsFile(settings) {
+  try {
+    mkdirSync(path.dirname(settingsPath()), { recursive: true });
+    writeFileSync(settingsPath(), JSON.stringify(settings));
+  } catch (err) {
+    console.error("Failed to save stream settings:", err.message);
+  }
+}
+
+function executable(file) {
+  try {
+    accessSync(file, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function probeFfmpeg(candidate) {
+  return new Promise((resolve) => {
+    let out = "";
+    let proc;
+    try {
+      proc = spawn(candidate, ["-hide_banner", "-version"], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
+    const done = (result) => {
+      clearTimeout(timer);
+      try { proc.kill(); } catch { /* already gone */ }
+      resolve(result);
+    };
+    const timer = setTimeout(() => done(null), 5000);
+    proc.on("error", () => done(null));
+    proc.stdout.on("data", (d) => { out += d.toString(); });
+    proc.on("close", () => {
+      const m = /ffmpeg version (\S+)/.exec(out);
+      done(m ? { path: candidate, version: m[1] } : null);
+    });
+  });
+}
+
+async function findFfmpeg() {
+  const candidates = [];
+  if (process.env.FFMPEG_PATH) candidates.push(process.env.FFMPEG_PATH);
+  candidates.push("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg");
+  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
+    if (dir) candidates.push(path.join(dir, "ffmpeg"));
+  }
+  const seen = new Set();
+  for (const c of candidates) {
+    if (seen.has(c) || !executable(c)) continue;
+    seen.add(c);
+    const found = await probeFfmpeg(c);
+    if (found) return found;
+  }
+  return null;
+}
+
+export class StreamService {
+  /**
+   * @param {object} opts
+   * @param {(status:object)=>void} opts.onStatus broadcast sink
+   * @param {{ensure:()=>Promise<void>, get:()=>object|null}} opts.capture
+   *        program-frame capture hooks supplied by main.js
+   */
+  constructor({ onStatus, capture }) {
+    this.onStatus = onStatus || (() => {});
+    this.capture = capture || { ensure: async () => {}, get: () => null };
+
+    this.state = "offline";
+    this.proc = null;
+    this.source = null; // program-source handle {args, audio, close}
+    this.audioPipe = false; // stdin fd 3 carries program PCM for this proc
+    this.session = null; // { key, cfg } — key lives only in main memory
+    this.attempt = 0;
+    this.retryTimer = null;
+    this.killTimer = null;
+    this.connectTimer = null;
+    this.stopRequested = false;
+    this.lastError = "";
+    this.liveAt = 0;
+    this.stats = { outTimeSec: 0, fps: 0, bitrateKbps: 0, speed: 1, audioDropped: 0, videoStarted: false };
+    // Ingest-evidence ladder parsed from ffmpeg's debug-level [rtmp @]/[tcp @]
+    // log lines. Local encode progress (stats.outTimeSec) is NOT proof that
+    // YouTube is receiving — these flags are the protocol-level evidence.
+    this.link = freshLink();
+    this.stderrTail = [];
+    this.lastEmit = 0;
+    this.liveAt = 0;
+
+    this.settings = loadSettings();
+    this.ffmpeg = { checking: true };
+    findFfmpeg().then((found) => {
+      this.ffmpeg = found
+        ? { available: true, path: found.path, version: found.version }
+        : { available: false, error: "ffmpeg executable not found on PATH" };
+      this.emit(true);
+    });
+  }
+
+  // ---------- status ----------
+
+  getStatus() {
+    return {
+      state: this.state,
+      lastError: this.lastError,
+      settings: { ...this.settings },
+      ffmpeg: { ...this.ffmpeg },
+      credentials: credentialStatus(),
+      stats:
+        this.state === "live" || this.state === "connecting" || this.state === "reconnecting"
+          ? {
+              ...this.stats,
+              uptimeSec: this.liveAt ? Math.round((Date.now() - this.liveAt) / 1000) : 0,
+            }
+          : null,
+      link: { ...this.link },
+      ingest: ingestLevel(this.link, this.stats.outTimeSec > 0),
+      canStart: this.state === "offline" || this.state === "error",
+    };
+  }
+
+  emit(force = false) {
+    const now = Date.now();
+    if (!force && now - this.lastEmit < EMIT_INTERVAL_MS) return;
+    this.lastEmit = now;
+    this.onStatus(this.getStatus());
+  }
+
+  _setState(state) {
+    if (this.state === state) return;
+    this.state = state;
+    this.emit(true);
+  }
+
+  // ---------- lifecycle ----------
+
+  saveSettings(raw = {}) {
+    if (["connecting", "live", "reconnecting", "stopping"].includes(this.state)) {
+      throw new Error("Stop the stream before changing quality settings");
+    }
+    this.settings = sanitizeStreamSettings({ ...this.settings, ...raw });
+    saveSettingsFile(this.settings);
+    this.emit(true);
+    return this.getStatus();
+  }
+
+  async start(raw = {}) {
+    if (!["offline", "error"].includes(this.state)) {
+      throw new Error("A stream is already active");
+    }
+    const cfg = sanitizeStreamSettings({ ...this.settings, ...raw });
+    const key = getStreamKey();
+    const url = getStreamUrl();
+    if (!key || !url) throw new Error("Configure a YouTube stream key first");
+    if (this.ffmpeg.checking) {
+      throw new Error("Still checking for FFmpeg — try again in a moment");
+    }
+    if (!this.ffmpeg.available) {
+      throw new Error(
+        `FFmpeg not found${this.ffmpeg.error ? ` (${this.ffmpeg.error})` : ""} — install ffmpeg and restart`
+      );
+    }
+    this.settings = cfg;
+    saveSettingsFile(cfg);
+    this.session = { key, url, cfg };
+    this.attempt = 0;
+    this.lastError = "";
+    this.stats = { outTimeSec: 0, fps: 0, bitrateKbps: 0, speed: 1, audioDropped: 0, videoStarted: false };
+    await this._spawn();
+    return this.getStatus();
+  }
+
+  stop() {
+    if (this.state === "reconnecting") {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+      this.session = null;
+      this._setState("offline");
+      return this.getStatus();
+    }
+    if (this.state === "offline" || this.state === "error") {
+      this.session = null;
+      this._setState("offline");
+      return this.getStatus();
+    }
+    this.stopRequested = true;
+    this._setState("stopping");
+    this._kill();
+    if (!this.proc) this._setState("offline"); // edge: nothing to kill
+    return this.getStatus();
+  }
+
+  /** App-quit path: SIGTERM, brief grace, SIGKILL. Never throws. */
+  async shutdown() {
+    this.stopRequested = true;
+    clearTimeout(this.retryTimer);
+    clearTimeout(this.connectTimer);
+    this._closeSource();
+    const p = this.proc;
+    if (!p) return;
+    await new Promise((resolve) => {
+      const t = setTimeout(() => {
+        try { p.kill("SIGKILL"); } catch { /* gone */ }
+        resolve();
+      }, 1500);
+      p.once("close", () => {
+        clearTimeout(t);
+        resolve();
+      });
+      try { p.kill("SIGTERM"); } catch { clearTimeout(t); resolve(); }
+    });
+  }
+
+  // ---------- ffmpeg process ----------
+
+  async _spawn() {
+    if (this.stopRequested || !this.session) {
+      // Abort consumes the stop request so the next start() isn't blocked.
+      this.stopRequested = false;
+      return;
+    }
+    this.attempt += 1;
+    this.liveAt = 0;
+    this.link = freshLink();
+    this._setState("connecting");
+    const { url, cfg } = this.session;
+
+    let inputArgs;
+    let source = null;
+    try {
+      if (cfg.source === "program") {
+        source = await createProgramSource(cfg, {
+          ...this.capture,
+          write: (buf) => this._writeStdin(buf),
+        });
+      } else {
+        inputArgs = testcardInputArgs(cfg);
+      }
+      if (source) inputArgs = source.args;
+    } catch (err) {
+      this._fail(`Video source failed: ${err.message}`);
+      return;
+    }
+    this.source = source;
+    this.audioPipe = !!source?.audio;
+    // Renderer gates its audio tap on this flag so the first program audio
+    // sample is captured ~one quantum after the first video frame — that's
+    // what keeps A/V aligned (raw PCM carries no timestamps of its own).
+    this.stats.videoStarted = false;
+    // Stop may have been requested while the capture target was being
+    // prepared — bail out before launching FFmpeg.
+    if (this.stopRequested || !this.session) {
+      this.stopRequested = false;
+      this._closeSource();
+      return;
+    }
+
+    const args = [
+      "-hide_banner",
+      "-nostats",
+      // debug (not warning): the RTMP handshake/publish markers that feed
+      // the `link`/`ingest` status only exist at AV_LOG_DEBUG. Volume is
+      // ~650 short lines/s worst case (MJPEG decode chatter) — drained and
+      // filtered cheaply; nothing is written to disk.
+      "-loglevel", "debug",
+      "-progress", "pipe:1",
+      ...inputArgs,
+      ...encoderOutputArgs(cfg, url),
+    ];
+
+    let proc;
+    try {
+      proc = spawn(this.ffmpeg.path, args, {
+        // fd 0 = MJPEG video frames, fd 3 = program PCM audio (program
+        // source only; unused pipes are simply never written to).
+        stdio: ["pipe", "pipe", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (err) {
+      this._closeSource();
+      this._fail(`Failed to launch FFmpeg: ${err.message}`);
+      return;
+    }
+    this.proc = proc;
+
+    this.stderrTail = [];
+    proc.stderr.on("data", (d) => {
+      for (const raw of d.toString().split("\n")) {
+        const line = raw.trim();
+        if (!line) continue;
+        const clean = this._sanitize(line);
+        // Protocol-evidence markers (already key-redacted by _sanitize).
+        if (clean.includes("[tcp @") && clean.includes("Successfully connected")) {
+          this.link.tcp = true;
+        } else if (clean.includes("[rtmp @")) {
+          if (clean.includes("Type answer") || clean.includes("Server version")) {
+            this.link.rtmpHandshake = true;
+          }
+          if (clean.includes("Window acknowledgement size")) {
+            this.link.connectAck = true;
+          }
+          if (clean.includes("Sending publish command")) {
+            this.link.publishSent = true;
+          }
+        }
+        this.stderrTail.push(clean);
+        if (this.stderrTail.length > 60) this.stderrTail.shift();
+      }
+      this.emit(); // link flags may have advanced — throttled internally
+    });
+    proc.stdout.on("data", (d) => this._onProgress(d));
+    proc.stdin.on("error", () => {}); // EPIPE once ffmpeg exits — harmless
+    proc.on("error", (err) => {
+      this.lastError = this._sanitize(err.message);
+      this._onExit(null, null);
+    });
+    proc.on("close", (code, signal) => this._onExit(code, signal));
+
+    this.connectTimer = setTimeout(() => {
+      if (this.state === "connecting") {
+        this.lastError = "Connection timed out — check network and stream key";
+        this._kill();
+      }
+    }, CONNECT_TIMEOUT_MS);
+  }
+
+  _onProgress(chunk) {
+    for (const line of chunk.toString().split("\n")) {
+      const eq = line.indexOf("=");
+      if (eq < 0) continue;
+      const k = line.slice(0, eq).trim();
+      const v = line.slice(eq + 1).trim();
+      if (k === "out_time_us" || k === "out_time_ms") {
+        const us = k === "out_time_us" ? Number(v) : Number(v) * 1000;
+        this.stats.outTimeSec = Math.round(us / 1e6);
+      } else if (k === "fps") {
+        this.stats.fps = Math.round(Number(v) || 0);
+      } else if (k === "bitrate") {
+        this.stats.bitrateKbps = Math.round(Number(v) / 1000) || 0;
+      } else if (k === "speed") {
+        this.stats.speed = Number(v) || 1;
+      }
+      // First real output = handshake + encode succeeded → LIVE.
+      if (this.state === "connecting" && this.stats.outTimeSec > 0) {
+        this.liveAt = Date.now();
+        this._setState("live");
+      }
+    }
+    this.emit();
+  }
+
+  _onExit(code, signal) {
+    if (!this.proc) return; // already handled (error+close double-fire)
+    clearTimeout(this.connectTimer);
+    clearTimeout(this.killTimer);
+    this.proc = null;
+    this.audioPipe = false;
+    this.stats.videoStarted = false; // renderer tap gates on this — drop it now
+    this._closeSource();
+
+    if (this.stopRequested) {
+      this.stopRequested = false;
+      this.session = null; // drop the key from memory once fully stopped
+      this._setState("offline");
+      return;
+    }
+    if (this.state === "stopping") {
+      this.session = null;
+      this._setState("offline");
+      return;
+    }
+
+    // Unexpected termination while connecting or live. Debug-level logs are
+    // noisy — prefer an actual error line over shutdown chatter.
+    const interesting = [...this.stderrTail].reverse();
+    const tail =
+      interesting.find((l) => /error|fail|denied|refused|reset|timed out/i.test(l)) ||
+      interesting.find((l) => l && !l.startsWith("frame="));
+    if (!this.lastError) {
+      this.lastError = tail
+        ? tail.slice(0, 300)
+        : `FFmpeg exited unexpectedly (${signal || `code ${code}`})`;
+    }
+    if (this.attempt < MAX_ATTEMPTS) {
+      this._setState("reconnecting");
+      const delay = RETRY_DELAYS_MS[Math.min(this.attempt - 1, RETRY_DELAYS_MS.length - 1)];
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (!this.stopRequested && this.state === "reconnecting" && this.session) {
+          this._spawn();
+        }
+      }, delay);
+    } else {
+      this.session = null;
+      this._setState("error");
+    }
+  }
+
+  _fail(message) {
+    this.lastError = message;
+    this._closeSource();
+    if (this.attempt < MAX_ATTEMPTS && this.session) {
+      this._setState("reconnecting");
+      const delay = RETRY_DELAYS_MS[Math.min(this.attempt - 1, RETRY_DELAYS_MS.length - 1)];
+      this.retryTimer = setTimeout(() => {
+        this.retryTimer = null;
+        if (!this.stopRequested && this.state === "reconnecting" && this.session) {
+          this._spawn();
+        }
+      }, delay);
+    } else {
+      this.session = null;
+      this._setState("error");
+    }
+  }
+
+  _kill() {
+    const p = this.proc;
+    if (!p) return;
+    try { p.kill("SIGTERM"); } catch { /* gone */ }
+    this.killTimer = setTimeout(() => {
+      try { p.kill("SIGKILL"); } catch { /* gone */ }
+    }, KILL_GRACE_MS);
+  }
+
+  _writeStdin(buf) {
+    const p = this.proc;
+    if (!p || !p.stdin || p.stdin.destroyed) return false;
+    if (p.stdin.writableLength > 8 * 1024 * 1024) return false; // drop frame
+    try {
+      const ok = p.stdin.write(buf);
+      if (ok && !this.stats.videoStarted) {
+        this.stats.videoStarted = true;
+        this.emit(true); // wake the renderer's audio tap promptly
+      }
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Feed one chunk of program master audio (interleaved Float32 PCM stereo
+   * 48 kHz, straight from the renderer's audio-bus tap) into ffmpeg's audio
+   * stdin pipe. Fire-and-forget like the video pump: when ffmpeg falls
+   * behind, chunks are dropped and counted rather than queued unboundedly —
+   * a bounded gap beats unbounded latency for a live stream.
+   */
+  writeAudio(pcm) {
+    if (!this.audioPipe) return;
+    const s = this.proc?.stdio?.[3];
+    if (!s || s.destroyed) return;
+    const buf =
+      pcm instanceof ArrayBuffer
+        ? pcm
+        : ArrayBuffer.isView(pcm)
+          ? pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength)
+          : null;
+    if (!buf || buf.byteLength === 0 || buf.byteLength > MAX_AUDIO_CHUNK_BYTES) return;
+    if (s.writableLength > AUDIO_STDIN_CAP_BYTES) {
+      this.stats.audioDropped += 1;
+      return;
+    }
+    try {
+      s.write(Buffer.from(buf));
+    } catch {
+      /* EPIPE — ffmpeg already gone, _onExit will handle it */
+    }
+  }
+
+  _closeSource() {
+    const s = this.source;
+    this.source = null;
+    if (s) {
+      try { s.close?.(); } catch { /* ignore */ }
+    }
+  }
+
+  /** Strip the stream key / ingest URL from any ffmpeg output. */
+  _sanitize(line) {
+    if (!line) return line;
+    let out = line;
+    const key = this.session?.key;
+    if (key) out = out.split(key).join("***");
+    out = out.replace(/rtmps?:\/\/\S+/gi, "rtmps://***");
+    return out;
+  }
+}

@@ -1,6 +1,6 @@
 import styles from "./Toolbar.module.css";
 import { usePresenterState } from "../../../../shared/presenter";
-import { useMediaState, mediaApi } from "../../../../shared/media";
+import { useMediaState, mediaApi, programOnAir } from "../../../../shared/media";
 
 function Icon({ d, size = 15 }) {
   return (
@@ -12,6 +12,7 @@ function Icon({ d, size = 15 }) {
   );
 }
 const ICON_SETTINGS = "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z";
+const ICON_STREAM = "M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16";
 
 /**
  * App-level top navigation — the bar every section shares.
@@ -24,25 +25,23 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
   const state = usePresenterState();
   const media = useMediaState();
 
-  // What is on the screens right now: media program, bible slide, or standby.
-  const mediaOn = !!(
-    media?.programActive &&
-    (media.live?.layers || []).some((l) => l.visible !== false)
-  );
+  // What is on the local screens right now: media program, bible slide, or
+  // standby. The stream output has its own independent program state.
+  const mediaOn = programOnAir(media, "localLive");
   const onAir = mediaOn ? "Lyrics" : state?.live ? "Verses" : null;
 
-  // Single program switch: the ON AIR pill shows what is on the screens
-  // (Lyrics / Verses / Standby) and clicking it toggles the program source
-  // (L hotkey does the same).
+  // Single LOCAL program switch: the ON AIR pill shows what is on the local
+  // screens (Lyrics / Verses / Standby) and clicking it toggles localLive
+  // between media and bible. streamLive is controlled from the media editor.
   const api = mediaApi();
   const toggleProgram = () => {
     if (!api) return;
     if (mediaOn) {
-      api.setProgramActive(false);
+      api.setProgramActive("localLive", false);
     } else {
-      const liveEmpty = !(media?.live?.layers || []).length;
-      if (liveEmpty && (media?.preview?.layers || []).length) api.take();
-      api.setProgramActive(true);
+      const liveEmpty = !(media?.localLive?.layers || []).length;
+      if (liveEmpty && (media?.preview?.layers || []).length) api.take("localLive");
+      api.setProgramActive("localLive", true);
     }
   };
 
@@ -91,6 +90,14 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
       >
         <Icon d={ICON_SETTINGS} />
         <span>Settings</span>
+      </button>
+      <button
+        className={`${styles.navBtn} ${panel === "stream" ? styles.navBtnActive : ""}`}
+        onClick={() => onPanel?.("stream")}
+        title="YouTube Live streaming"
+      >
+        <Icon d={ICON_STREAM} />
+        <span>Stream</span>
       </button>
     </header>
   );

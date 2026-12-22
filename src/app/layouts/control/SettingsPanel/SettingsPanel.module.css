@@ -3,17 +3,17 @@
     top:calc(var(--toolbar-height) + var(--menubar-height) + var(--subtoolbar-height));
     right:0;
     bottom:var(--statusbar-height);
-    width:360px;
+    width:420px;
     background:var(--color-surface);
     border-left:1px solid var(--color-border);
     box-shadow:var(--shadow-lg);
-    overflow-y:auto;
+    overflow:hidden;
     padding:var(--spacing-md);
     z-index:var(--z-panel);
     animation:fp-panel-in var(--transition-base) both;
     display:flex;
     flex-direction:column;
-    gap:var(--spacing-md);
+    gap:var(--spacing-sm);
 }
 .header{
     display:flex;
@@ -46,32 +46,83 @@
     color:var(--color-text);
     border-color:var(--color-border-strong);
 }
-.tabs{
-    display:flex;
-    gap:4px;
-    padding:3px;
-    background:var(--color-background);
-    border:1px solid var(--color-border);
-    border-radius:var(--radius-md);
-}
-.tab{
+/* Master–detail settings list: nav on the left, one section on the right. */
+.body{
     flex:1;
-    padding:6px 10px;
+    min-height:0;
+    display:flex;
+    gap:var(--spacing-sm);
+}
+.nav{
+    width:108px;
+    flex-shrink:0;
+    display:flex;
+    flex-direction:column;
+    gap:1px;
+    overflow-y:auto;
+    scrollbar-width:thin;
+}
+.navGroup{
+    display:flex;
+    flex-direction:column;
+    gap:1px;
+}
+.navGroup + .navGroup{
+    margin-top:var(--spacing-xs);
+}
+.navGroupTitle{
+    font-size:0.6rem;
+    font-weight:700;
+    text-transform:uppercase;
+    letter-spacing:0.09em;
+    color:var(--color-text-muted);
+    padding:6px 8px 2px;
+}
+.navItem{
     background:none;
     border:none;
-    border-radius:calc(var(--radius-md) - 3px);
+    text-align:left;
+    padding:6px 8px;
+    border-radius:var(--radius-sm);
     color:var(--color-text-secondary);
-    font-size:0.82rem;
+    font-size:0.8rem;
     font-weight:600;
     cursor:pointer;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    transition:background var(--transition-fast),color var(--transition-fast);
 }
-.tab:hover{
+.navItem:hover{
     color:var(--color-text);
+    background:var(--color-surface-3);
 }
-.tabActive{
+.navItemActive{
+    color:var(--color-accent-text);
+    background:var(--color-accent-soft);
+}
+.content{
+    flex:1;
+    min-width:0;
+    display:flex;
+    flex-direction:column;
+    gap:var(--spacing-sm);
+    overflow-y:auto;
+    scrollbar-width:thin;
+    padding-right:2px;
+}
+.contentTitle{
+    position:sticky;
+    top:0;
+    z-index:1;
+    font-size:0.72rem;
+    font-weight:700;
+    text-transform:uppercase;
+    letter-spacing:0.07em;
+    color:var(--color-text-muted);
+    border-bottom:1px solid var(--color-border);
+    padding:var(--spacing-xs) 0;
     background:var(--color-surface);
-    color:var(--color-text);
-    box-shadow:var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.3));
 }
 .section{
     display:flex;
@@ -91,17 +142,38 @@
     display:flex;
     align-items:center;
     justify-content:space-between;
+    flex-wrap:wrap;
     gap:var(--spacing-sm);
     font-size:0.88rem;
     color:var(--color-text-secondary);
 }
-.row select,
-.row input[type="color"]{
+.row > span{
+    min-width:0;
+}
+.row select{
+    flex:1 1 140px;
+    min-width:0;
+    max-width:100%;
     background:var(--color-background);
     color:var(--color-text);
     border:1px solid var(--color-border);
     border-radius:var(--radius-sm);
     padding:5px 8px;
+}
+.row input[type="color"]{
+    flex:0 0 auto;
+    width:56px;
+    height:32px;
+    padding:2px;
+    background:var(--color-background);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+}
+.row .textInput,
+.row .textArea{
+    flex:1 1 140px;
+    min-width:0;
+    max-width:100%;
 }
 .radioGroup{
     display:flex;
@@ -117,7 +189,13 @@
 .imageControls{
     display:flex;
     align-items:center;
+    flex-wrap:wrap;
     gap:var(--spacing-sm);
+    min-width:0;
+    max-width:100%;
+}
+.imageControls .button{
+    flex-shrink:0;
 }
 .thumb{
     width:44px;
@@ -215,4 +293,114 @@
 .miniBtnApplied{
     border-color:var(--color-success);
     color:var(--color-success);
+}
+.badge{
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    font-size:0.78rem;
+    font-weight:700;
+    padding:4px 10px;
+    border-radius:999px;
+    border:1px solid var(--color-border);
+    color:var(--color-text-secondary);
+    background:var(--color-background);
+    text-transform:uppercase;
+    letter-spacing:0.04em;
+}
+.badge::before{
+    content:"";
+    width:7px;
+    height:7px;
+    border-radius:50%;
+    background:var(--color-text-muted);
+}
+.badgeConnecting,.badgeReconnecting{
+    color:#fbbf24;
+    border-color:rgba(251,191,36,0.4);
+}
+.badgeConnecting::before,.badgeReconnecting::before{
+    background:#fbbf24;
+    animation:fp-pulse 1.2s ease-in-out infinite;
+}
+.badgeLive{
+    color:#34d399;
+    border-color:rgba(52,211,153,0.4);
+}
+.badgeLive::before{
+    background:#34d399;
+}
+.badgeError{
+    color:#f87171;
+    border-color:rgba(248,113,113,0.45);
+}
+.badgeError::before{
+    background:#f87171;
+}
+.badgeStopping::before{
+    background:#fbbf24;
+}
+@keyframes fp-pulse{
+    0%,100%{opacity:1}
+    50%{opacity:0.35}
+}
+.streamError{
+    font-size:0.8rem;
+    color:#f87171;
+    line-height:1.45;
+    word-break:break-word;
+}
+.streamStats{
+    font-size:0.8rem;
+    color:var(--color-text-secondary);
+}
+.keySaved{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:var(--spacing-sm);
+    font-size:0.85rem;
+    color:var(--color-text);
+}
+.keySaved code{
+    font-family:ui-monospace,Consolas,monospace;
+    color:var(--color-text-secondary);
+}
+.dangerBtn{
+    background:none;
+    border:1px solid rgba(239,68,68,0.45);
+    color:#f87171;
+    border-radius:var(--radius-sm);
+    padding:5px 10px;
+    cursor:pointer;
+    font-size:0.78rem;
+    font-weight:600;
+}
+.dangerBtn:hover{
+    background:rgba(239,68,68,0.12);
+}
+.streamActions{
+    display:flex;
+    gap:var(--spacing-sm);
+}
+.streamActions .button{
+    flex:1;
+    text-align:center;
+}
+.buttonStop{
+    background:none;
+    border:1px solid rgba(239,68,68,0.55);
+    color:#f87171;
+}
+.buttonStop:hover{
+    background:rgba(239,68,68,0.12);
+    border-color:#f87171;
+}
+.button:disabled{
+    opacity:0.45;
+    cursor:not-allowed;
+}
+.buttonStop:disabled{
+    opacity:0.45;
+    cursor:not-allowed;
 }
