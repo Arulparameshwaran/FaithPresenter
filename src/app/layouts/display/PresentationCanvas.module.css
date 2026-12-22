@@ -101,7 +101,7 @@
     position:absolute;
     bottom:3vh;
     right:3vw;
-    font-size:clamp(0.8rem,1.2vw,1.2rem);
+    font-size:clamp(0.6rem,0.9vw,0.9rem);
     color:#888;
 }
 .textSlide{

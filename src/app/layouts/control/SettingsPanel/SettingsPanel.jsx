@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./SettingsPanel.module.css";
+import logoFull from "../../../../assets/logo.png";
+import ColorPicker from "../../../../shared/components/ColorPicker.jsx";
 import { usePresenterState } from "../../../../shared/presenter";
 import { useMediaState, mediaApi } from "../../../../shared/media";
 import { useBibleBrowser } from "../bibleBrowser";
@@ -216,6 +218,9 @@ export default function SettingsPanel({ onClose }) {
 
           {section === "about" && (
             <>
+              <div className={styles.aboutLogo}>
+                <img src={logoFull} alt="FaithPresenter logo" draggable={false} />
+              </div>
               <div className={styles.row}>
                 <span>FaithPresenter{version ? ` v${version}` : ""}</span>
               </div>
@@ -257,14 +262,14 @@ export default function SettingsPanel({ onClose }) {
 
           {section === "colors" && (
             <>
-              <label className={styles.row}>
+              <div className={styles.row}>
                 <span>Text</span>
-                <input type="color" value={s.textColor} onChange={(e) => update({ textColor: e.target.value })} />
-              </label>
-              <label className={styles.row}>
+                <ColorPicker value={s.textColor} title="Text color" onChange={(v) => update({ textColor: v })} />
+              </div>
+              <div className={styles.row}>
                 <span>Reference</span>
-                <input type="color" value={s.refColor} onChange={(e) => update({ refColor: e.target.value })} />
-              </label>
+                <ColorPicker value={s.refColor} title="Reference color" onChange={(v) => update({ refColor: v })} />
+              </div>
             </>
           )}
 
@@ -278,10 +283,10 @@ export default function SettingsPanel({ onClose }) {
                 </div>
               </div>
               {s.bgType === "color" ? (
-                <label className={styles.row}>
+                <div className={styles.row}>
                   <span>Color</span>
-                  <input type="color" value={s.bgColor} onChange={(e) => update({ bgColor: e.target.value })} />
-                </label>
+                  <ColorPicker value={s.bgColor} title="Background color" onChange={(v) => update({ bgColor: v })} />
+                </div>
               ) : (
                 <div className={styles.row}>
                   <span>Image</span>

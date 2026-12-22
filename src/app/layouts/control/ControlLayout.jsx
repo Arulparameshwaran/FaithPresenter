@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./ControlLayout.module.css";
-import { useMediaState, programOnAir } from "../../../shared/media";
+import { useMediaState, toggleProgramSource } from "../../../shared/media";
 
 import BibleBrowserProvider from "./BibleBrowserProvider.jsx";
 import Toolbar from "./Toolbar/Toolbar.jsx";
-import AppMenu from "./AppMenu.jsx";
 import VersesBar from "./VersesBar.jsx";
 import Sidebar from "./Sidebar/Sidebar.jsx";
 import StatusBar from "./StatusBar/StatusBar.jsx";
@@ -65,7 +64,8 @@ export default function ControlLayout(){
 
     // Global keys (ignored while typing in fields). Bindings come from the
     // rebindable hotkey map (media HotkeyEditor → ⌨ Keys):
-    //   programToggle — verses ↔ lyrics ON AIR only (workspace unchanged)
+    //   programToggle — verses ↔ media on ALL enabled live outputs
+    //                    (Local Live + Stream Live), workspace unchanged
     //   workspaceToggle — switch the editor workspace Verses ↔ Lyrics
     //   panelCycle    — cycle side panels (History -> Text -> Settings)
     //   ESC           — clear the presentation display (fixed, not rebindable)
@@ -81,18 +81,10 @@ export default function ControlLayout(){
             const action = actionForCode(getHotkeys(), e.code);
             if (!action) return;
             if (action === "programToggle") {
-                const m = mediaRef.current;
-                const api = window.mediaApi;
-                if (!api) return;
-                // L toggles the LOCAL program only; streamLive has separate
-                // controls in the media editor so outputs stay independent.
-                if (programOnAir(m, "localLive")) {
-                    api.setProgramActive("localLive", false);
-                } else {
-                    const liveEmpty = !(m?.localLive?.layers || []).length;
-                    if (liveEmpty && (m?.preview?.layers || []).length) api.take("localLive");
-                    api.setProgramActive("localLive", true);
-                }
+                // L flips Verses ↔ Media on every enabled live output, so
+                // the stream follows the local screens even with independent
+                // stream decks (mirror mode already applies to both).
+                toggleProgramSource(mediaRef.current, window.mediaApi);
                 return;
             }
             if (action === "workspaceToggle") {
@@ -114,8 +106,13 @@ export default function ControlLayout(){
     return(
     <div className={styles.layout}>
         <BibleBrowserProvider>
-            <Toolbar workspace={workspace} onWorkspace={setWorkspace} panel={panel} onPanel={togglePanel}/>
-            <AppMenu workspace={workspace} onWorkspace={setWorkspace} onPanel={togglePanel} onCyclePanel={cyclePanel}/>
+            <Toolbar
+                workspace={workspace}
+                onWorkspace={setWorkspace}
+                panel={panel}
+                onPanel={togglePanel}
+                onCyclePanel={cyclePanel}
+            />
             {workspace === "verses" ? (
                 <>
                     <VersesBar panel={panel} onPanel={togglePanel}/>

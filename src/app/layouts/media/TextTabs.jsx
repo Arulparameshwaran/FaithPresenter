@@ -3,6 +3,7 @@ import { mediaApi, flatLayer } from "../../../shared/media";
 import {
   CaretField, Row, Section, SliderRow,
 } from "./shotUi";
+import ColorPicker from "../../../shared/components/ColorPicker.jsx";
 import {
   FONT_FAMILIES, CLOCK_TYPES, loadPresets, storePresets, TEXT_STYLE_FIELDS,
 } from "./shotConsts";
@@ -318,7 +319,7 @@ export function TextStyle({ shot, onPatch }) {
           onChange={(v) => onPatch({ fontSize: v })}
         />
         <Row label="Color">
-          <input type="color" value={shot.color || "#ffffff"} onChange={(e) => onPatch({ color: e.target.value })} />
+          <ColorPicker value={shot.color || "#ffffff"} title="Text color" onChange={(v) => onPatch({ color: v })} />
         </Row>
         <Row label="Title color">
           <input
@@ -327,10 +328,10 @@ export function TextStyle({ shot, onPatch }) {
             onChange={(e) => onPatch({ titleColor: e.target.checked ? shot.color || "#ffffff" : "" })}
           />
           {shot.titleColor ? (
-            <input
-              type="color"
+            <ColorPicker
               value={shot.titleColor}
-              onChange={(e) => onPatch({ titleColor: e.target.value })}
+              title="Title color"
+              onChange={(v) => onPatch({ titleColor: v })}
             />
           ) : (
             <span className={styles.mono}>same as text</span>
@@ -423,10 +424,10 @@ export function TextStyle({ shot, onPatch }) {
               onChange={(v) => onPatch({ outlineSize: v })}
             />
             <Row label="Outline color">
-              <input
-                type="color"
+              <ColorPicker
                 value={shot.outlineColor || "#000000"}
-                onChange={(e) => onPatch({ outlineColor: e.target.value })}
+                title="Outline color"
+                onChange={(v) => onPatch({ outlineColor: v })}
               />
             </Row>
           </>
@@ -455,7 +456,7 @@ export function TextStyle({ shot, onPatch }) {
         )}
         {shot.boxBg && (
           <Row label="Box color">
-            <input type="color" value={shot.boxColor || "#000000"} onChange={(e) => onPatch({ boxColor: e.target.value })} />
+            <ColorPicker value={shot.boxColor || "#000000"} title="Box color" onChange={(v) => onPatch({ boxColor: v })} />
           </Row>
         )}
       </Section>

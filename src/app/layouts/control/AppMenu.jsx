@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./AppMenu.module.css";
-import { useMediaState, mediaApi, programOnAir, COMP_LABELS, draftForLiveOutput, outputEnabled } from "../../../shared/media";
+import logoFull from "../../../assets/logo.png";
+import { useMediaState, mediaApi, programOnAir, toggleProgramSource, COMP_LABELS, draftForLiveOutput, outputEnabled } from "../../../shared/media";
 import { HOTKEY_ACTIONS, getHotkeys, codeLabel } from "../media/hotkeys";
 
 function MenuItem({ item, onClose }) {
@@ -22,10 +23,10 @@ function MenuItem({ item, onClose }) {
 }
 
 /**
- * Application menu bar — the row under the title nav that every desktop app
- * has (File / Program / View / Window / Help), wired to FaithPresenter's
- * common functions. Workspace/panel actions are delegated to ControlLayout
- * via props so they share state with the bars and hotkeys.
+ * Application menus (File / Program / View / Window / Help), rendered inline
+ * inside the top Toolbar header and wired to FaithPresenter's common
+ * functions. Workspace/panel actions are delegated to ControlLayout via props
+ * so they share state with the bars and hotkeys.
  */
 export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel }) {
   const [open, setOpen] = useState(null); // menu index
@@ -63,6 +64,12 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
     {
       title: "Program",
       items: [
+        {
+          label: "Toggle Verses ↔ Media on all outputs",
+          hint: "L",
+          action: () => toggleProgramSource(media, api),
+        },
+        { sep: true },
         // Outputs disabled for the session (workspace gear menu) are
         // hidden here too — their compositions still exist for the stream
         // capture path but have no program controls.
@@ -70,7 +77,6 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
           ? [
               {
                 label: `Toggle ${COMP_LABELS.localLive}: Verses ↔ Lyrics`,
-                hint: "L",
                 checked: programOnAir(media, "localLive"),
                 action: () => toggleProgram("localLive"),
               },
@@ -220,6 +226,9 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
       {aboutOpen && (
         <div className={styles.overlay} onClick={() => setAboutOpen(false)}>
           <div className={styles.about} onClick={(e) => e.stopPropagation()}>
+            <div className={styles.aboutLogo}>
+              <img src={logoFull} alt="FaithPresenter logo" draggable={false} />
+            </div>
             <div className={styles.aboutTitle}>FaithPresenter{version ? ` v${version}` : ""}</div>
             <div className={styles.aboutSub}>Worship &amp; bible presentation</div>
             <div className={styles.aboutSection}>Keyboard shortcuts</div>

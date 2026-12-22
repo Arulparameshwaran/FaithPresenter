@@ -1,6 +1,7 @@
 import { useBeatTempo } from "../mediaout/beatBus";
 import { mediaApi } from "../../../shared/media";
 import { Row, Section, SliderRow } from "./shotUi";
+import ColorPicker from "../../../shared/components/ColorPicker.jsx";
 import styles from "./MediaLayout.module.css";
 
 /** "Clap" tab for crowd shots — beat sync, rate, custom hand artwork. */
@@ -87,18 +88,16 @@ export default function CrowdClap({ shot, comp, onPatch }) {
         image of hands raised, one of hands clapping.
       </div>
       <Row label="Background">
-        <input
-          type="color"
+        <ColorPicker
           value={shot.bgFrom || "#2b4574"}
-          onChange={(e) => onPatch({ bgFrom: e.target.value })}
           title="Top color"
+          onChange={(v) => onPatch({ bgFrom: v })}
         />
         <span className={styles.mono}>→</span>
-        <input
-          type="color"
+        <ColorPicker
           value={shot.bgTo || "#0a0d1a"}
-          onChange={(e) => onPatch({ bgTo: e.target.value })}
           title="Bottom color"
+          onChange={(v) => onPatch({ bgTo: v })}
         />
       </Row>
       <div className={styles.hint}>

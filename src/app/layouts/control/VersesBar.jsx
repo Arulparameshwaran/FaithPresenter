@@ -15,14 +15,13 @@ function Icon({ d, size = 14 }) {
 const ICONS = {
   history: "M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 7v5l3 3",
   text: "M4 7V5h16v2M9 20h6M12 5v15",
-  settings: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
-  stream: "M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16",
   clear: "M18 6 6 18M6 6l12 12",
 };
 
 /**
  * Contextual button bar for the Verses workspace — sits directly under the
- * app top-nav, same pattern as the media toolbar in the Lyrics workspace.
+ * app header, same pattern as the media toolbar in the Lyrics workspace.
+ * Global Settings/Stream live in the top Toolbar (no duplicates here);
  * `panel`/`onPanel` are owned by ControlLayout (T hotkey cycles panels).
  */
 export default function VersesBar({ panel, onPanel }) {
@@ -49,6 +48,7 @@ export default function VersesBar({ panel, onPanel }) {
       key={name}
       className={`${styles.btn} ${panel === name ? styles.btnActive : ""}`}
       onClick={() => onPanel?.(name)}
+      aria-pressed={panel === name}
     >
       <Icon d={ICONS[icon]} />
       <span>{label}</span>
@@ -57,27 +57,30 @@ export default function VersesBar({ panel, onPanel }) {
 
   return (
     <div className={styles.bar}>
-      <span className={styles.barTitle}>Verses</span>
-
-      <select
-        className={styles.select}
-        value={translationId}
-        onChange={(e) => setTranslationId(e.target.value)}
-        title="Bible translation"
-      >
-        {translations.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.name}
-          </option>
-        ))}
-      </select>
+      <label className={styles.translation}>
+        <span className={styles.barTitle}>Translation</span>
+        <select
+          className={styles.select}
+          value={translationId}
+          onChange={(e) => setTranslationId(e.target.value)}
+          title="Bible translation"
+        >
+          {translations.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+      </label>
 
       <div className={styles.spacer} />
 
-      {btn("history", "History", "history")}
-      {btn("text", "Text slides", "text")}
-      {btn("settings", "Settings", "settings")}
-      {btn("stream", "Stream", "stream")}
+      <div className={styles.group}>
+        {btn("history", "History", "history")}
+        {btn("text", "Text slides", "text")}
+      </div>
+
+      <span className={styles.divider} />
 
       <button
         className={`${styles.btn} ${styles.btnClear}`}

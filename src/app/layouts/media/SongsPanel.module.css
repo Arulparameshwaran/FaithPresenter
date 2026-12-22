@@ -383,6 +383,78 @@
   cursor: pointer;
 }
 
+.linesBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-xs);
+  padding: 0 var(--spacing-sm) var(--spacing-sm);
+}
+
+.linesField {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.linesInput {
+  width: 74px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  padding: 6px 8px;
+  outline: none;
+}
+
+.linesInput:focus {
+  border-color: var(--color-accent);
+}
+
+.linesHint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  padding-bottom: var(--spacing-xs);
+}
+
+.layoutGroup {
+  display: flex;
+  gap: 4px;
+}
+
+.layoutBtn {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  padding: 4px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.layoutBtn:hover {
+  color: var(--color-text);
+  border-color: var(--color-accent);
+}
+
+.layoutBtnActive {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #fff;
+}
+
+.layoutBtnActive:hover {
+  color: #fff;
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+}
+
 .dialogActions {
   display: flex;
   justify-content: flex-end;
@@ -405,6 +477,23 @@
 .dialogBtn:hover {
   color: var(--color-text);
   border-color: var(--color-border-strong);
+}
+
+.dialogPrimary {
+  background: var(--color-accent);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  color: #fff;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  padding: 5px 12px;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.dialogPrimary:hover {
+  background: var(--color-accent-strong);
+  border-color: var(--color-accent-strong);
 }
 
 .detailActions {

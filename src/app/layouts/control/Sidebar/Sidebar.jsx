@@ -1,26 +1,33 @@
 import { useMemo, useState } from "react";
 import styles from "./Sidebar.module.css";
 import { useBibleBrowser } from "../bibleBrowser";
+import { prepareField, prepareQuery, scoreField } from "../../../../shared/tamil";
 
 export default function Sidebar() {
   const { books, book, selectBook } = useBibleBrowser();
   const [query, setQuery] = useState("");
 
+  // Fold each book's Tamil name, English name and code once per book list.
+  const preparedBooks = useMemo(
+    () =>
+      books.map((b) => ({
+        b,
+        fields: [b.name, b.engName, b.code].filter(Boolean).map(prepareField),
+      })),
+    [books]
+  );
+
   const { ot, nt, total } = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const hit = (b) =>
-      !q ||
-      b.name?.toLowerCase().includes(q) ||
-      b.engName?.toLowerCase().includes(q) ||
-      b.code?.toLowerCase().includes(q);
+    const prepared = prepareQuery(query);
     const oldTestament = [];
     const newTestament = [];
-    for (const b of books) {
-      if (!hit(b)) continue;
+    for (const { b, fields } of preparedBooks) {
+      // Tanglish, native Tamil, English names/codes, spelling variants & typos.
+      if (prepared.q && !fields.some((f) => scoreField(f, prepared) > 0)) continue;
       (b.testament === "OT" ? oldTestament : newTestament).push(b);
     }
     return { ot: oldTestament, nt: newTestament, total: oldTestament.length + newTestament.length };
-  }, [books, query]);
+  }, [preparedBooks, query]);
 
   const renderGroup = (title, list) =>
     list.length > 0 && (
@@ -45,7 +52,7 @@ export default function Sidebar() {
         <input
           className={styles.search}
           type="text"
-          placeholder="Search books…"
+          placeholder="Search books — Tamil/Tanglish…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           spellCheck={false}

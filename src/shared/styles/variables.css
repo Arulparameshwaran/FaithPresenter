@@ -1,8 +1,7 @@
 :root{
     /* Layout */
-    --toolbar-height:60px;
-    --menubar-height:34px;
-    --subtoolbar-height:46px;
+    --toolbar-height:52px;
+    --subtoolbar-height:44px;
     --statusbar-height:30px;
     --sidebar-width:250px;
     --chapter-panel-width:220px;

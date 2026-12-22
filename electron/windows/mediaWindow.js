@@ -6,6 +6,8 @@ import { loadRenderer } from "../config/renderer.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const appIcon = path.join(__dirname, "../assets/logo.png");
+
 function mediaWebPreferences() {
   return {
     preload: path.join(__dirname, "../preload/preload.cjs"),
@@ -23,6 +25,7 @@ export async function createMediaControlWindow() {
     minHeight: 700,
     autoHideMenuBar: true,
     title: "FaithPresenter — Media",
+    icon: appIcon,
     backgroundColor: "#1e1e1e",
     webPreferences: mediaWebPreferences(),
   });
@@ -39,6 +42,7 @@ export async function createPreviewWindow() {
     minHeight: 360,
     autoHideMenuBar: true,
     title: "Media Preview",
+    icon: appIcon,
     backgroundColor: "#000000",
     webPreferences: mediaWebPreferences(),
   });
@@ -58,6 +62,7 @@ export async function createLiveWindow() {
     minHeight: 360,
     autoHideMenuBar: true,
     title: "Media Local Live",
+    icon: appIcon,
     backgroundColor: "#000000",
     webPreferences: mediaWebPreferences(),
   });

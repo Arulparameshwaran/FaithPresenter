@@ -6,6 +6,8 @@ import { loadRenderer } from "../config/renderer.js";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const appIcon = path.join(__dirname, "../assets/logo.png");
+
 function streamWindowWebPreferences() {
   return {
     preload: path.join(__dirname, "../preload/preload.cjs"),
@@ -31,6 +33,7 @@ export async function createStreamCaptureWindow() {
     show: false,
     autoHideMenuBar: true,
     title: "Stream Capture",
+    icon: appIcon,
     backgroundColor: "#000000",
     webPreferences: streamWindowWebPreferences(),
   });
@@ -52,6 +55,7 @@ export async function createStreamLiveWindow() {
     show: true,
     autoHideMenuBar: true,
     title: "Stream Live",
+    icon: appIcon,
     backgroundColor: "#000000",
     webPreferences: streamWindowWebPreferences(),
   });

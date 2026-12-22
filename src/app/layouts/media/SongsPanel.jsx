@@ -29,8 +29,35 @@ const ICON_TRASH =
 const ICON_PLUS = "M5 12h14M12 5v14";
 
 // A stanza becomes a section when its first line is a known label
-// ("Verse 2", "Chorus:", "Pre-Chorus", "பாடல்"…) or a short "Label:" line.
+// ("Verse 2", "Chorus:", "Pre-Chorus", "பாடல்"…), a short "Label:" line,
+// or an auto-generated "Section N" label.
 const LABEL_RE = /^(verse|chorus|refrain|bridge|pre-?chorus|post-?chorus|intro|outro|interlude|tag|hook|instrumental|பாடல்)/i;
+const DEFAULT_SECTION_RE = /^section\s+\d+\s*:?$/i;
+
+function isLabelLine(line) {
+  const t = String(line || "").trim();
+  if (!t) return false;
+  return (
+    (t.length <= 40 && LABEL_RE.test(t)) ||
+    (t.length <= 30 && t.endsWith(":")) ||
+    DEFAULT_SECTION_RE.test(t)
+  );
+}
+
+// Serialize a saved section back into the lyrics textarea. Auto-generated
+// "Section N" labels are omitted so editing/saving never turns them into
+// lyric lines (explicit labels like "Verse 1" / "Chorus:" are kept).
+function sectionToText(section) {
+  const label = String(section?.label || "").trim();
+  let lines = [...(section?.lines || [])];
+  const autoLabel = DEFAULT_SECTION_RE.test(label);
+  if (autoLabel && lines.length && String(lines[0]).trim().toLowerCase() === label.toLowerCase()) {
+    // Clean up a previously duplicated auto label line.
+    lines = lines.slice(1);
+  }
+  const includeLabel = label && !autoLabel;
+  return [...(includeLabel ? [label] : []), ...lines].join("\n");
+}
 
 function parseSections(lyrics) {
   const stanzas = String(lyrics || "")
@@ -41,10 +68,7 @@ function parseSections(lyrics) {
   return stanzas.map((lines, i) => {
     let label = `Section ${i + 1}`;
     const first = lines[0];
-    const looksLabel =
-      (first.length <= 40 && LABEL_RE.test(first)) ||
-      (first.length <= 30 && first.endsWith(":"));
-    if (looksLabel) {
+    if (isLabelLine(first)) {
       label = first.replace(/:$/, "").trim();
       lines.shift();
     }
@@ -66,8 +90,12 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
   // layer asks its stack position, and an existing layer asks append vs
   // overwrite (the overwrite/append choice can be remembered per session).
   const [sendReq, setSendReq] = useState(null); // { song, section }
-  const [dlgStep, setDlgStep] = useState("layer"); // layer | position | mode
+  const [dlgStep, setDlgStep] = useState("layer"); // layer | position | mode | lines
   const [dlgLayer, setDlgLayer] = useState(null);
+  const [pendingDest, setPendingDest] = useState(null);
+  const [linesBackStep, setLinesBackStep] = useState("layer");
+  const [linesPerShot, setLinesPerShot] = useState(2);
+  const [lyricLayout, setLyricLayout] = useState("full"); // full | bottom
   const [dontAsk, setDontAsk] = useState(false);
   const [rememberMode, setRememberMode] = useState(null); // append | replaceText
 
@@ -115,10 +143,7 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
   // song title until the user types one themselves.
   const firstLyricLine = (lyrics) => {
     const lines = String(lyrics || "").split("\n").map((l) => l.trim()).filter(Boolean);
-    const first =
-      lines.find((l) => !(l.length <= 40 && LABEL_RE.test(l)) && !(l.length <= 30 && l.endsWith(":"))) ||
-      lines[0] ||
-      "";
+    const first = lines.find((l) => !isLabelLine(l)) || lines[0] || "";
     return first.slice(0, 80);
   };
 
@@ -245,20 +270,27 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
     setSendReq({ song, section });
     setDlgStep("layer");
     setDlgLayer(null);
+    setPendingDest(null);
     setDontAsk(false);
   };
 
   const closeSend = () => setSendReq(null);
 
-  const finishSend = (dest) => {
+  const askLinesPerShot = (dest, backStep = "layer") => {
+    setPendingDest(dest);
+    setLinesBackStep(backStep);
+    setDlgStep("lines");
+  };
+
+  const finishSend = (dest, perShot, layout) => {
     const req = sendReq;
     closeSend();
-    if (req) onSendToStage?.(req.song, req.section, dest);
+    if (req) onSendToStage?.(req.song, req.section, dest, perShot, layout);
   };
 
   const pickLayer = (layer) => {
     if (rememberMode) {
-      finishSend({ kind: "layer", layerId: layer.id, mode: rememberMode });
+      askLinesPerShot({ kind: "layer", layerId: layer.id, mode: rememberMode }, "layer");
       return;
     }
     setDlgLayer(layer);
@@ -267,7 +299,12 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
 
   const pickMode = (mode) => {
     if (dontAsk) setRememberMode(mode);
-    finishSend({ kind: "layer", layerId: dlgLayer.id, mode });
+    askLinesPerShot({ kind: "layer", layerId: dlgLayer.id, mode }, "mode");
+  };
+
+  const commitLinesPerShot = (wholeSection = false) => {
+    const n = wholeSection ? 0 : Math.max(1, Math.floor(Number(linesPerShot) || 1));
+    finishSend(pendingDest, n, lyricLayout);
   };
 
   // Escape closes the dialog without changes.
@@ -370,7 +407,7 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
             <button className={styles.sendAll} onClick={() => openSend(sel, null)} title="Add every section to Preview as text shots">
               Add all sections
             </button>
-            <button className={styles.iconBtn} onClick={() => { setSel(sel); setForm({ title: sel.title, artist: sel.artist || "", lyrics: sel.sections.map((s) => [s.label, ...s.lines].join("\n")).join("\n\n") }); setTitleTouched(!!sel.title); setView("new"); setError(""); }} title="Edit song">
+            <button className={styles.iconBtn} onClick={() => { setSel(sel); setForm({ title: sel.title, artist: sel.artist || "", lyrics: sel.sections.map(sectionToText).join("\n\n") }); setTitleTouched(!!sel.title); setView("new"); setError(""); }} title="Edit song">
               <Icon d={ICON_EDIT} />
             </button>
             <button className={styles.iconBtn} onClick={removeSong} title="Delete song">
@@ -385,7 +422,7 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
                   <button
                     className={styles.sendBtn}
                     onClick={() => openSend(sel, s)}
-                    title={`Add "${s.label}" to Preview as a text shot`}
+                    title={`Add "${s.label}" to Preview as text shots`}
                   >
                     <Icon d={ICON_PLUS} size={10} />
                     Shot
@@ -475,7 +512,7 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
                     <button
                       key={o.index}
                       className={styles.optBtn}
-                      onClick={() => finishSend({ kind: "new", index: o.index, name: sendReq.song.title })}
+                      onClick={() => askLinesPerShot({ kind: "new", index: o.index, name: sendReq.song.title }, "position")}
                     >
                       <span className={styles.optName}>{o.label}</span>
                     </button>
@@ -505,11 +542,72 @@ export default function SongsPanel({ onSendToStage, layers = [] }) {
               </>
             )}
 
+            {dlgStep === "lines" && sendReq && (
+              <>
+                <div className={styles.dialogTitle}>Lines per shot</div>
+                <div className={styles.dialogSub}>{sendReq.song.title}</div>
+                <div className={styles.linesBody}>
+                  <label className={styles.linesField}>
+                    <span>Lyric lines in each shot</span>
+                    <input
+                      className={styles.linesInput}
+                      type="number"
+                      min="1"
+                      max="99"
+                      value={linesPerShot}
+                      onChange={(e) => setLinesPerShot(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") commitLinesPerShot(false);
+                      }}
+                    />
+                  </label>
+                  <div className={styles.linesHint}>
+                    Each section is split on its own — leftover lines stay in their own shot and never borrow from the next section.
+                  </div>
+                  <div className={styles.linesField}>
+                    <span>Display</span>
+                    <div className={styles.layoutGroup}>
+                      <button
+                        type="button"
+                        className={`${styles.layoutBtn} ${lyricLayout === "full" ? styles.layoutBtnActive : ""}`}
+                        onClick={() => setLyricLayout("full")}
+                      >
+                        Full screen
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.layoutBtn} ${lyricLayout === "bottom" ? styles.layoutBtnActive : ""}`}
+                        onClick={() => setLyricLayout("bottom")}
+                      >
+                        Bottom bar
+                      </button>
+                    </div>
+                  </div>
+                  {lyricLayout === "bottom" && (
+                    <div className={styles.linesHint}>
+                      News-style lower third at the bottom of the screen with a dark bar. Best with 2 lines per shot.
+                    </div>
+                  )}
+                  <button className={styles.optBtn} onClick={() => commitLinesPerShot(true)}>
+                    <span className={styles.optName}>Whole section</span>
+                    <span className={styles.optMeta}>one shot per section (no splitting)</span>
+                  </button>
+                </div>
+              </>
+            )}
+
             <div className={styles.dialogActions}>
-              {dlgStep !== "layer" && (
+              {dlgStep === "lines" ? (
+                <button className={styles.dialogBtn} onClick={() => setDlgStep(linesBackStep)}>Back</button>
+              ) : dlgStep !== "layer" && (
                 <button className={styles.dialogBtn} onClick={() => setDlgStep("layer")}>Back</button>
               )}
               <button className={styles.dialogBtn} onClick={closeSend}>Cancel</button>
+              {dlgStep === "lines" && (
+                <button className={styles.dialogPrimary} onClick={() => commitLinesPerShot(false)}>
+                  Add shots
+                </button>
+              )}
             </div>
           </div>
         </div>

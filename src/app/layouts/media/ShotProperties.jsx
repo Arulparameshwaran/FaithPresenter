@@ -1,4 +1,5 @@
 import { Row, Section, SliderRow } from "./shotUi";
+import ColorPicker from "../../../shared/components/ColorPicker.jsx";
 import { LOOK_DEFAULTS } from "./shotConsts";
 import styles from "./MediaLayout.module.css";
 
@@ -175,10 +176,10 @@ export default function ShotProperties({ shot, layer, onPatch }) {
             onChange={(e) => onPatch({ bgColor: e.target.checked ? "#000000" : "" })}
           />
           {shot.bgColor ? (
-            <input
-              type="color"
+            <ColorPicker
               value={shot.bgColor}
-              onChange={(e) => onPatch({ bgColor: e.target.value })}
+              title="Backdrop color"
+              onChange={(v) => onPatch({ bgColor: v })}
             />
           ) : (
             <span className={styles.mono}>none</span>
@@ -277,10 +278,10 @@ export default function ShotProperties({ shot, layer, onPatch }) {
         />
         {shot.borderWidth > 0 && (
           <Row label="Border color">
-            <input
-              type="color"
+            <ColorPicker
               value={shot.borderColor || "#ffffff"}
-              onChange={(e) => onPatch({ borderColor: e.target.value })}
+              title="Border color"
+              onChange={(v) => onPatch({ borderColor: v })}
             />
           </Row>
         )}

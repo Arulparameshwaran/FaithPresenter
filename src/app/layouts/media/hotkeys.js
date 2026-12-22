@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 const STORAGE_KEY = "fp-media-hotkeys";
 
 export const HOTKEY_ACTIONS = [
-  { id: "programToggle", label: "Local program on air — verses ↔ lyrics" },
+  { id: "programToggle", label: "Program on air — verses ↔ media (all enabled outputs)" },
   { id: "workspaceToggle", label: "Switch Verses / Lyrics workspace" },
   { id: "panelCycle", label: "Cycle side panels (verses)" },
   { id: "take", label: "Take — copy Preview to Live" },

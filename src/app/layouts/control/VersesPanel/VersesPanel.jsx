@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import styles from "./VersesPanel.module.css";
 import { useBibleBrowser } from "../bibleBrowser";
 import { usePresenterState } from "../../../../shared/presenter";
+import { prepareField, prepareQuery, scoreField } from "../../../../shared/tamil";
 
 export default function VersesPanel() {
   const { verses, chapterLoading, error, showVerse, translation, book, chapter, bookName } = useBibleBrowser();
@@ -16,14 +17,24 @@ export default function VersesPanel() {
     slide.chapter === chapter &&
     slide.verse === v.verse;
 
+  // Fold verse text once per loaded chapter; keystrokes only re-score.
+  const preparedVerses = useMemo(
+    () => verses.map((v) => ({ v, field: prepareField(v.text || "") })),
+    [verses]
+  );
+
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return verses;
-    return verses.filter(
-      (v) =>
-        String(v.verse).includes(q) || v.text?.toLowerCase().includes(q)
-    );
-  }, [verses, query]);
+    const prepared = prepareQuery(query);
+    if (!prepared.q) return verses;
+    // Same forgiving phonetic matcher as song search: Tamil or Tanglish,
+    // spelling variants, word order, vowel-blind fallback and small typos.
+    return preparedVerses
+      .filter(
+        ({ v, field }) =>
+          String(v.verse).includes(prepared.raw) || scoreField(field, prepared) > 0
+      )
+      .map(({ v }) => v);
+  }, [preparedVerses, verses, query]);
 
   // Clear the filter when the chapter changes so stale results never linger.
   // (React "adjust state during render" pattern — no extra effect/pass.)
@@ -40,7 +51,7 @@ export default function VersesPanel() {
         <input
           className={styles.search}
           type="text"
-          placeholder="Filter verses…"
+          placeholder="Filter verses — Tamil or Tanglish…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           spellCheck={false}

@@ -1,0 +1,182 @@
+.trigger{
+    position:relative;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    width:52px;
+    height:28px;
+    padding:2px;
+    box-sizing:border-box;
+    flex:none;
+    background:var(--color-background);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    cursor:pointer;
+    transition:border-color var(--transition-fast),box-shadow var(--transition-fast);
+}
+.trigger:hover:not(:disabled){
+    border-color:var(--color-accent);
+}
+.trigger:focus-visible{
+    outline:none;
+    border-color:var(--color-accent);
+    box-shadow:0 0 0 2px var(--color-accent-soft);
+}
+.trigger:disabled{
+    opacity:0.45;
+    cursor:default;
+}
+.checker{
+    position:relative;
+    width:100%;
+    height:100%;
+    border-radius:4px;
+    overflow:hidden;
+    background-color:#94a3b8;
+    background-image:conic-gradient(#64748b 90deg, #cbd5e1 90deg 180deg, #64748b 180deg 270deg, #cbd5e1 270deg);
+    background-size:8px 8px;
+}
+.swatch{
+    position:absolute;
+    inset:0;
+    border-radius:4px;
+    box-shadow:0 0 0 1px rgba(0,0,0,0.28) inset;
+}
+
+.popover{
+    position:fixed;
+    z-index:2147483000;
+    width:248px;
+    box-sizing:border-box;
+    padding:10px;
+    display:flex;
+    flex-direction:column;
+    gap:8px;
+    background:var(--color-surface-2);
+    border:1px solid var(--color-border-strong);
+    border-radius:var(--radius-md);
+    box-shadow:0 16px 48px rgba(0,0,0,0.72), 0 0 0 1px rgba(255,255,255,0.04) inset;
+    user-select:none;
+    animation:fp-pop-in 120ms ease both;
+}
+.sv{
+    position:relative;
+    width:100%;
+    height:150px;
+    border-radius:8px;
+    overflow:hidden;
+    border:1px solid var(--color-border);
+    cursor:crosshair;
+    touch-action:none;
+}
+.svKnob{
+    position:absolute;
+    width:14px;
+    height:14px;
+    margin-left:-7px;
+    margin-top:-7px;
+    border-radius:50%;
+    border:2px solid #fff;
+    box-shadow:0 0 0 1px rgba(0,0,0,0.65), 0 2px 6px rgba(0,0,0,0.5);
+    pointer-events:none;
+}
+.sliderRow{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    font-size:0.68rem;
+    color:var(--color-text-muted);
+}
+.sliderRow > span{
+    width:30px;
+    flex:none;
+}
+.range{
+    flex:1;
+    min-width:0;
+    height:10px;
+    margin:0;
+    padding:0;
+    border:1px solid var(--color-border);
+    border-radius:999px;
+    appearance:none;
+    -webkit-appearance:none;
+    outline:none;
+    cursor:pointer;
+}
+.range::-webkit-slider-thumb{
+    -webkit-appearance:none;
+    appearance:none;
+    width:16px;
+    height:16px;
+    border-radius:50%;
+    background:#fff;
+    border:2px solid rgba(0,0,0,0.55);
+    box-shadow:0 2px 5px rgba(0,0,0,0.5);
+    cursor:pointer;
+}
+.range::-moz-range-thumb{
+    width:16px;
+    height:16px;
+    border-radius:50%;
+    background:#fff;
+    border:2px solid rgba(0,0,0,0.55);
+    box-shadow:0 2px 5px rgba(0,0,0,0.5);
+    cursor:pointer;
+}
+.bottomRow{
+    display:flex;
+    align-items:center;
+    gap:8px;
+}
+.preview{
+    position:relative;
+    width:28px;
+    height:26px;
+    border-radius:5px;
+    overflow:hidden;
+    flex:none;
+    border:1px solid var(--color-border);
+    background-color:#94a3b8;
+    background-image:conic-gradient(#64748b 90deg, #cbd5e1 90deg 180deg, #64748b 180deg 270deg, #cbd5e1 270deg);
+    background-size:8px 8px;
+}
+.previewFill{
+    position:absolute;
+    inset:0;
+}
+.hexInput{
+    flex:1;
+    min-width:0;
+    height:26px;
+    box-sizing:border-box;
+    padding:3px 8px;
+    background:var(--color-background);
+    border:1px solid var(--color-border);
+    border-radius:var(--radius-sm);
+    color:var(--color-text);
+    font-family:Consolas,monospace;
+    font-size:0.75rem;
+    outline:none;
+}
+.hexInput:focus{
+    border-color:var(--color-accent);
+    box-shadow:0 0 0 2px var(--color-accent-soft);
+}
+.swatches{
+    display:grid;
+    grid-template-columns:repeat(6,1fr);
+    gap:5px;
+}
+.swatchBtn{
+    height:18px;
+    padding:0;
+    border-radius:4px;
+    border:1px solid rgba(255,255,255,0.18);
+    cursor:pointer;
+    transition:transform 100ms ease,border-color 100ms ease;
+}
+.swatchBtn:hover{
+    transform:scale(1.1);
+    border-color:#fff;
+}

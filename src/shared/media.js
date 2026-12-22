@@ -106,6 +106,34 @@ export function draftForLiveOutput(state, comp) {
 }
 
 /**
+ * Toggle the Verses ↔ Media program source on EVERY enabled live output
+ * (Local Live, Stream Live, or both). Used by the global programToggle key
+ * so the broadcast hotkey flips the stream together with the local screens.
+ * Switching to media seeds any empty live deck from its own draft
+ * (preview → localLive, streamPreview → streamLive; mirror mode uses one
+ * take) and mirror mode applies the program flag to both outputs at once.
+ */
+export function toggleProgramSource(state, api) {
+  if (!api) return;
+  const comps = enabledLiveComps(state);
+  if (comps.length === 0) return;
+  const anyOnMedia = comps.some((c) => programOnAir(state, c));
+  const nextOn = !anyOnMedia;
+  if (nextOn) {
+    for (const comp of comps) {
+      const liveEmpty = !(state?.[comp]?.layers || []).length;
+      const draft = draftForLiveOutput(state, comp);
+      if (liveEmpty && (state?.[draft]?.layers || []).length) api.take(comp);
+    }
+  }
+  if (streamMirrorsLocal(state)) {
+    api.setProgramActive("localLive", nextOn);
+  } else {
+    for (const comp of comps) api.setProgramActive(comp, nextOn);
+  }
+}
+
+/**
  * Resolve displayProgram to an actual live comp for the physical displays.
  * "selected" follows liveTarget — the output being edited in the workspace.
  * Falls back to an enabled output when the resolved one is disabled.

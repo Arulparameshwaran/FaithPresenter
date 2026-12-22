@@ -15,6 +15,7 @@ export async function createControlWindow(){
         minHeight:700,
         autoHideMenuBar:true,
         title:"FaithPresenter",
+        icon:path.join(__dirname,"../assets/logo.png"),
         backgroundColor:"#1e1e1e",
         webPreferences:{
             preload:path.join(__dirname,"../preload/preload.cjs"),

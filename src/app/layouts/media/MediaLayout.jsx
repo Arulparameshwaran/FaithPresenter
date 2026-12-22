@@ -276,8 +276,14 @@ export default function MediaLayout({ embedded = false }) {
     setSelShot({ layerId, shotId });
   };
 
-  // Songs → stage: sections become text shots (one shot per section) in
-  // PREVIEW, so Take advances section-by-section like any other deck.
+  // Songs → stage: sections become text shots in PREVIEW, so Take advances
+  // through the lyrics like any other deck. linesPerShot === 0 keeps one
+  // shot per section; a positive value splits EACH section independently
+  // into chunks of that many lines (a 5-line section at 2/shot becomes
+  // 2 + 2 + 1 — the short last shot never pulls lines from another section).
+  // layout "bottom" renders each shot as a news-style lower third bar at
+  // the bottom of the stage (leaving the rest of the screen clear for
+  // video/camera layers); "full" is the centered full-stage lyric.
   // section === null sends every section. dest comes from the Songs panel's
   // guided dialog:
   //   {kind:"new", index, name?}   — fresh layer (name, default "Songs")
@@ -288,7 +294,7 @@ export default function MediaLayout({ embedded = false }) {
   //                                  that layer's existing text shots
   //   null / anything else         — reuse the "Songs" layer or create one
   //                                  at the bottom of the stack
-  const sendSongToPreview = async (song, section = null, dest = null) => {
+  const sendSongToPreview = async (song, section = null, dest = null, linesPerShot = 0, layout = "full") => {
     if (!api?.addShot) return;
     const draftLayers = state?.[draftComp]?.layers || [];
     let layerId = null;
@@ -337,22 +343,58 @@ export default function MediaLayout({ embedded = false }) {
       }
     }
     const targets = section ? [section] : song.sections || [];
+    const chunkSize = Math.max(0, Math.floor(Number(linesPerShot) || 0));
+    const bottomBar = layout === "bottom";
+    const shotStyle = bottomBar
+      ? {
+          // News-style lower third: full-width dark bar at the bottom of the
+          // 1920x1080 stage, centered, shrunk to fit if a line wraps.
+          fontSize: 52,
+          autoFit: true,
+          align: "center",
+          valign: "middle",
+          lineHeight: 1.25,
+          letterSpacing: 0,
+          boxBg: true,
+          boxColor: "rgba(0, 0, 0, 0.78)",
+          outline: false,
+          shadow: false,
+          geom: { x: 0, y: 78, w: 100, h: 22 },
+        }
+      : {
+          // Full-screen lyrics: text sits directly on the stage with no box
+          // bounds, and "fill" auto-fit scales the lyrics to the screen —
+          // dragging the (full-screen) box edges still resizes text.
+          fontSize: 100,
+          autoFit: "fill",
+          align: "center",
+          valign: "middle",
+          geom: { x: 0, y: 0, w: 100, h: 100 },
+        };
     let lastShotId = null;
     for (const s of targets) {
-      // No `title` — the song name must not render on screen; only the
-      // lyrics. The shot covers the whole stage: text sits directly on the
-      // panel with no box bounds, and "fill" auto-fit scales the lyrics to
-      // the screen — dragging the (full-screen) box edges still resizes text.
-      lastShotId = await api.addShot(draftComp, layerId, {
-        type: "text",
-        name: `${song.title} — ${s.label}`,
-        text: s.lines.join("\n"),
-        fontSize: 100,
-        autoFit: "fill",
-        align: "center",
-        valign: "middle",
-        geom: { x: 0, y: 0, w: 100, h: 100 },
-      });
+      const lines = s.lines || [];
+      if (lines.length === 0) continue;
+      // Chunk within the section only — never across section boundaries.
+      const chunks = [];
+      if (chunkSize > 0) {
+        for (let i = 0; i < lines.length; i += chunkSize) {
+          chunks.push(lines.slice(i, i + chunkSize));
+        }
+      } else {
+        chunks.push(lines);
+      }
+      for (let i = 0; i < chunks.length; i++) {
+        // No `title` — the song name must not render on screen; only the
+        // lyrics.
+        const suffix = chunks.length > 1 ? ` (${i + 1}/${chunks.length})` : "";
+        lastShotId = await api.addShot(draftComp, layerId, {
+          type: "text",
+          name: `${song.title} — ${s.label}${suffix}`,
+          text: chunks[i].join("\n"),
+          ...shotStyle,
+        });
+      }
     }
     if (lastShotId) {
       api.selectShot(draftComp, layerId, lastShotId);

@@ -1,4 +1,5 @@
 import { Row, Section, SliderRow } from "./shotUi";
+import ColorPicker from "../../../shared/components/ColorPicker.jsx";
 import styles from "./MediaLayout.module.css";
 
 /**
@@ -76,10 +77,10 @@ export default function ShotFilters({ shot, onPatch }) {
               onChange={(v) => onPatch({ shadowDY: v })}
             />
             <Row label="  Color">
-              <input
-                type="color"
+              <ColorPicker
                 value={shot.shadowColor || "rgba(0,0,0,0.6)"}
-                onChange={(e) => onPatch({ shadowColor: e.target.value })}
+                title="Shadow color"
+                onChange={(v) => onPatch({ shadowColor: v })}
               />
             </Row>
           </>
@@ -110,11 +111,11 @@ export default function ShotFilters({ shot, onPatch }) {
           {shot.chromaKey?.enabled && (
             <>
               <Row label="Key color">
-                <input
-                  type="color"
+                <ColorPicker
                   value={shot.chromaKey.color || "#00ff00"}
-                  onChange={(e) =>
-                    onPatch({ chromaKey: { ...shot.chromaKey, color: e.target.value } })
+                  title="Chroma key color"
+                  onChange={(v) =>
+                    onPatch({ chromaKey: { ...shot.chromaKey, color: v } })
                   }
                 />
               </Row>

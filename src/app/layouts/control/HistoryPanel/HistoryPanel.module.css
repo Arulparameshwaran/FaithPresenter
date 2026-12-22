@@ -1,6 +1,6 @@
 .panel{
     position:fixed;
-    top:calc(var(--toolbar-height) + var(--menubar-height) + var(--subtoolbar-height));
+    top:calc(var(--toolbar-height) + var(--subtoolbar-height));
     right:0;
     bottom:var(--statusbar-height);
     width:360px;

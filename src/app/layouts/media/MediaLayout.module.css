@@ -341,9 +341,6 @@
 .band:last-child{
     border-bottom:none;
 }
-.bandHidden{
-    opacity:0.45;
-}
 .bandMain{
     display:flex;
     align-items:stretch;

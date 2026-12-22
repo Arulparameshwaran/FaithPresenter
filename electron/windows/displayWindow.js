@@ -17,6 +17,7 @@ export async function createDisplayWindow(display) {
     width: display.bounds.width,
     height: display.bounds.height,
     title: "Presentation Display",
+    icon: path.join(__dirname, "../assets/logo.png"),
     autoHideMenuBar: true,
     show: true,
     fullscreen: true,

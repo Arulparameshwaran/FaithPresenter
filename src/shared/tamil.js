@@ -143,8 +143,10 @@ const FOLD_RULES = [
 export function fold(input, coarse = false) {
   let s = toRoman(String(input ?? ""));
   s = s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  // Punctuation separates words (so "word." folds to "word", not "word#46"
+  // and word-level typo matching works). '#' is reserved for script tokens.
+  s = s.replace(/[^\p{L}\p{N}\s#]/gu, " ").replace(/\s+/g, " ").trim();
   for (const [re, to] of FOLD_RULES) s = s.replace(re, to);
-  s = s.replace(/\s+/g, " ").trim();
   // Vowel-blind key: catches "unnai"/"unne"/"unnay" and "thevan"/"thivan".
   if (coarse) s = s.replace(/[aeiou]/g, "a").replace(/a+/g, "a");
   // Non-Latin scripts (Telugu, Hindi, …) become stable #<codepoint> tokens,
@@ -184,14 +186,37 @@ function tokenQuality(q, qCoarse, word, coarseWord) {
   if (coarseWord === qCoarse) return 3;
   if (coarseWord.startsWith(qCoarse)) return 2;
   const budget = q.length >= 6 ? 2 : q.length >= 3 ? 1 : 0;
-  if (budget && editDistance(q, word, budget) <= budget) return 1;
+  // Short tokens (codes like "JON") only match exactly/prefix — avoids
+  // "john" also dragging in unrelated 3-letter abbreviations.
+  if (budget && word.length >= 4 && editDistance(q, word, budget) <= budget) return 1;
   return 0;
 }
 
-/** Best score (0–100) for one prepared field against a folded query. */
-function fieldScore(field, q, qCoarse, qTokens, qCoarseTokens) {
+/** Fold one piece of text into a reusable search field. */
+export function prepareField(text) {
+  const folded = fold(text);
+  const coarse = fold(folded, true);
+  return { folded, coarse, words: tokens(folded), coarseWords: tokens(coarse) };
+}
+
+/** Fold a user query once, for scoring many fields. */
+export function prepareQuery(query) {
+  const q = fold(norm(query));
+  const qTokens = tokens(q);
+  return {
+    raw: norm(query),
+    q,
+    coarse: fold(q, true),
+    tokens: qTokens,
+    coarseTokens: qTokens.map((t) => fold(t, true)),
+  };
+}
+
+/** Best score (0–100) for a prepared field against a prepared query. */
+export function scoreField(field, prepared) {
   const { folded: f, coarse: fc, words, coarseWords } = field;
-  if (!f) return 0;
+  if (!f || !prepared?.q) return 0;
+  const { q, coarse: qCoarse, tokens: qTokens, coarseTokens } = prepared;
   let score = 0;
   if (f === q) score = 100;
   else if (f.startsWith(q)) score = 80;
@@ -207,13 +232,23 @@ function fieldScore(field, q, qCoarse, qTokens, qCoarseTokens) {
     const qt = qTokens[t];
     let best = 0;
     for (let i = 0; i < words.length && best < 5; i++) {
-      best = Math.max(best, tokenQuality(qt, qCoarseTokens[t], words[i], coarseWords[i]));
+      best = Math.max(best, tokenQuality(qt, coarseTokens[t], words[i], coarseWords[i]));
     }
     sum += best;
     if (!best) all = false;
   }
   if (all) score = Math.max(score, Math.min(60, 15 + sum * 5));
   return score;
+}
+
+/** Convenience: fold `text` and score it against a prepared query. */
+export function scoreText(text, prepared) {
+  return scoreField(prepareField(text), prepared);
+}
+
+/** Convenience: true when `text` matches the prepared query. */
+export function textMatches(text, prepared) {
+  return scoreText(text, prepared) > 0;
 }
 
 // Folding is the expensive part; cache by song object identity so typing does
@@ -234,18 +269,11 @@ function preparedFields(song) {
       fields.push({ text: line, weight: 1, match: { section: s.label, line } });
     }
   }
-  const prepared = fields.map((f) => {
-    const folded = fold(f.text);
-    const coarse = fold(folded, true);
-    return {
-      folded,
-      coarse,
-      words: tokens(folded),
-      coarseWords: tokens(coarse),
-      weight: f.weight,
-      match: f.match,
-    };
-  });
+  const prepared = fields.map((f) => ({
+    ...prepareField(f.text),
+    weight: f.weight,
+    match: f.match,
+  }));
   fieldCache.set(song, prepared);
   return prepared;
 }
@@ -256,18 +284,15 @@ function preparedFields(song) {
  */
 export function searchSongs(songs, query) {
   const list = Array.isArray(songs) ? songs : [];
-  const q = fold(query);
-  if (!q) return list.map((song) => ({ song, score: 0, match: null }));
-  const qCoarse = fold(q, true);
-  const qTokens = tokens(q);
-  const qCoarseTokens = qTokens.map((t) => fold(t, true));
+  const prepared = prepareQuery(query);
+  if (!prepared.q) return list.map((song) => ({ song, score: 0, match: null }));
 
   return list
     .map((song) => {
       let score = 0;
       let match = null;
       for (const field of preparedFields(song)) {
-        const s = fieldScore(field, q, qCoarse, qTokens, qCoarseTokens) * field.weight;
+        const s = scoreField(field, prepared) * field.weight;
         if (s > score) {
           score = s;
           match = field.match || null;
@@ -291,16 +316,13 @@ export function songSearchBlob(song) {
 
 /** Best matching lyric line (section + line) for a query, or null. */
 export function findMatch(song, query) {
-  const q = fold(query);
-  if (!q) return null;
-  const qCoarse = fold(q, true);
-  const qTokens = tokens(q);
-  const qCoarseTokens = qTokens.map((t) => fold(t, true));
+  const prepared = prepareQuery(query);
+  if (!prepared.q) return null;
   let best = null;
   let bestScore = 0;
   for (const field of preparedFields(song)) {
     if (!field.match) continue; // title / artist / section label
-    const score = fieldScore(field, q, qCoarse, qTokens, qCoarseTokens);
+    const score = scoreField(field, prepared);
     if (score > bestScore) {
       bestScore = score;
       best = field.match;

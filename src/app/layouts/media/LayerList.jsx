@@ -391,9 +391,16 @@ function LayerBand({
   const [dragId, setDragId] = useState(null); // shot id being dragged
   const [dropHint, setDropHint] = useState(null); // { id, side } | { append: true }
   const shots = layer.shots || [];
-  const hidden = layer.visible === false;
-  const offScreen = !!layer.previewOff;
+  // One effective visibility state: either legacy `visible:false` or the
+  // Clear-Live `previewOff` flag takes the layer off screen. The single
+  // toggle always restores both flags when showing.
+  const hidden = layer.visible === false || !!layer.previewOff;
   const locked = !!layer.locked;
+  const toggleHidden = () =>
+    onPatchLayer(
+      layer.id,
+      hidden ? { visible: true, previewOff: false } : { previewOff: true }
+    );
 
   const pickShotType = async (type) => {
     setPickerOpen(false);
@@ -433,18 +440,18 @@ function LayerBand({
   };
 
   return (
-    <div className={`${styles.band} ${hidden ? styles.bandHidden : ""} ${offScreen ? styles.bandOff : ""} ${locked ? styles.bandLocked : ""}`}>
+    <div className={`${styles.band} ${hidden ? styles.bandOff : ""} ${locked ? styles.bandLocked : ""}`}>
       <div className={styles.bandMain}>
         <div
           className={styles.bandMeta}
-          title={offScreen ? "Show layer on screen" : "Remove layer from screen"}
-          onClick={() => onPatchLayer(layer.id, { previewOff: !offScreen })}
+          title={hidden ? "Show layer on screen" : "Hide layer from screen"}
+          onClick={toggleHidden}
         >
           <span className={styles.bandBadge}>L{layerCount - layerIndex}</span>
           <span className={styles.bandName}>
             {locked && <span title="Locked">🔒</span>}
             {layer.name || layer.type}
-            {offScreen && <span className={styles.bandOffTag}>OFF</span>}
+            {hidden && <span className={styles.bandOffTag}>OFF</span>}
             <span className={styles.bandCount}>{shots.length}</span>
           </span>
           <span className={styles.bandBtns} onClick={(e) => e.stopPropagation()}>
@@ -456,15 +463,9 @@ function LayerBand({
               {locked ? "🔒" : "🔓"}
             </button>
             <button
-              title={offScreen ? "Show layer on screen" : "Remove layer from screen"}
-              className={offScreen ? styles.bandOffBtn : ""}
-              onClick={() => onPatchLayer(layer.id, { previewOff: !offScreen })}
-            >
-              ⏻
-            </button>
-            <button
-              title={hidden ? "Show layer" : "Hide layer"}
-              onClick={() => onPatchLayer(layer.id, { visible: hidden })}
+              title={hidden ? "Show layer on screen" : "Hide layer from screen"}
+              className={hidden ? styles.bandOffBtn : ""}
+              onClick={toggleHidden}
             >
               {hidden ? "○" : "●"}
             </button>

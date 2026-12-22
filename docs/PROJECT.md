@@ -164,7 +164,7 @@ Global (ControlLayout) + media (MediaLayout) actions share one map:
 
 | Action | Default | Scope |
 |---|---|---|
-| `programToggle` | L | local program verses↔lyrics ON AIR only |
+| `programToggle` | L | program verses↔media on all enabled outputs (Local + Stream Live) |
 | `workspaceToggle` | T | editor workspace Verses↔Lyrics |
 | `panelCycle` | Y | side panels History→Text→Settings (verses) |
 | `take` | Space | selected output's draft→that live output |

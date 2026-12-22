@@ -30,17 +30,29 @@ function writeAll(list) {
   }
 }
 
+const DEFAULT_SECTION_RE = /^section\s+\d+$/i;
+
 function cleanSong(song) {
   if (!song || typeof song !== "object") return null;
   const title = String(song.title || "").trim();
   if (!title) return null;
   const sections = (Array.isArray(song.sections) ? song.sections : [])
-    .map((s) => ({
-      label: String(s?.label || "Section").trim() || "Section",
-      lines: (Array.isArray(s?.lines) ? s.lines : [])
+    .map((s) => {
+      const label = String(s?.label || "Section").trim() || "Section";
+      let lines = (Array.isArray(s?.lines) ? s.lines : [])
         .map((l) => String(l ?? "").trim())
-        .filter(Boolean),
-    }))
+        .filter(Boolean);
+      // Drop a duplicated auto-generated label that older edits saved as a
+      // lyric line (e.g. label "Section 1" + first line "Section 1").
+      if (
+        DEFAULT_SECTION_RE.test(label) &&
+        lines.length &&
+        lines[0].toLowerCase() === label.toLowerCase()
+      ) {
+        lines = lines.slice(1);
+      }
+      return { label, lines };
+    })
     .filter((s) => s.lines.length > 0);
   return {
     id: String(song.id || `s_${Date.now().toString(36)}`),

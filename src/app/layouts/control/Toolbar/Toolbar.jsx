@@ -1,6 +1,11 @@
 import styles from "./Toolbar.module.css";
+import AppMenu from "../AppMenu.jsx";
+import logoMark from "../../../../assets/logo-mark.png";
 import { usePresenterState } from "../../../../shared/presenter";
 import { useMediaState, mediaApi, programOnAir } from "../../../../shared/media";
+import { useStreamState } from "../../../../shared/stream";
+import { streamOutputStatus } from "../../../../shared/outputStatus";
+import { useHotkeys, codeLabel } from "../../media/hotkeys";
 
 function Icon({ d, size = 15 }) {
   return (
@@ -11,24 +16,32 @@ function Icon({ d, size = 15 }) {
     </svg>
   );
 }
+const ICON_BOOK = "M4 19.5A2.5 2.5 0 0 1 6.5 17H20M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z";
+const ICON_MEDIA = "M2 4h20v12H2zM7 20h10M12 16v4M9 8l4 2-4 2z";
 const ICON_SETTINGS = "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z";
 const ICON_STREAM = "M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16";
 
 /**
- * App-level top navigation — the bar every section shares.
- * Workspace tabs switch the editor below; section-specific buttons live in
- * each workspace's own contextual bar (VersesBar) or monitor footers.
+ * App-level top navigation — a single compact header shared by every
+ * workspace: brand, application menus, workspace tabs, program status and
+ * the global Settings / Stream panels. Workspace-specific actions live in
+ * each workspace's own contextual bar (VersesBar) or the media toolbar.
  * `panel`/`onPanel` are owned by ControlLayout so the T hotkey can cycle
- * panels and both bars stay in sync.
+ * panels and every surface stays in sync.
  */
-export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPanel }) {
+export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPanel, onCyclePanel }) {
   const state = usePresenterState();
   const media = useMediaState();
+  const stream = useStreamState();
+  const hk = useHotkeys();
 
   // What is on the local screens right now: media program, bible slide, or
   // standby. The stream output has its own independent program state.
   const mediaOn = programOnAir(media, "localLive");
   const onAir = mediaOn ? "Lyrics" : state?.live ? "Verses" : null;
+
+  const streamStatus = streamOutputStatus(stream);
+  const streamBadge = streamStatus.tone === "idle" ? null : streamStatus.tone;
 
   // Single LOCAL program switch: the ON AIR pill shows what is on the local
   // screens (Lyrics / Verses / Standby) and clicking it toggles localLive
@@ -45,25 +58,48 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
     }
   };
 
+  const progKey = codeLabel(hk.programToggle);
+  const wsKey = codeLabel(hk.workspaceToggle);
+
   return (
     <header className={styles.toolbar}>
       <div className={styles.brand} title="FaithPresenter">
-        <span className={styles.brandMark} />
-        <span className={styles.brandName}>FaithPresenter</span>
+        <span className={styles.brandMark}>
+          <img src={logoMark} alt="FaithPresenter logo" draggable={false} />
+        </span>
+        <span className={styles.brandText}>
+          <span className={styles.brandName}>FaithPresenter</span>
+          <span className={styles.brandSub}>Worship &amp; Bible</span>
+        </span>
       </div>
 
-      <nav className={styles.workspaceTabs} title="Editor workspace (T switches, L switches program, Y cycles panels)">
+      <AppMenu
+        workspace={workspace}
+        onWorkspace={onWorkspace}
+        onPanel={onPanel}
+        onCyclePanel={onCyclePanel}
+      />
+
+      <span className={styles.divider} />
+
+      <nav className={styles.workspaceTabs} aria-label="Workspace">
         <button
           className={`${styles.wsTab} ${workspace === "verses" ? styles.wsTabActive : ""}`}
           onClick={() => onWorkspace?.("verses")}
+          title={`Switch to Verses workspace (${wsKey})`}
+          aria-current={workspace === "verses" ? "page" : undefined}
         >
-          Verses
+          <Icon d={ICON_BOOK} size={14} />
+          <span>Verses</span>
         </button>
         <button
           className={`${styles.wsTab} ${workspace === "lyrics" ? styles.wsTabActive : ""}`}
           onClick={() => onWorkspace?.("lyrics")}
+          title={`Switch to Lyrics / Media workspace (${wsKey})`}
+          aria-current={workspace === "lyrics" ? "page" : undefined}
         >
-          Lyrics / Media
+          <Icon d={ICON_MEDIA} size={14} />
+          <span>Lyrics / Media</span>
         </button>
       </nav>
 
@@ -75,30 +111,40 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
         onClick={toggleProgram}
         title={
           onAir
-            ? `Screens are showing ${onAir} — click to switch program (L)`
-            : "Nothing on the screens — click to take Lyrics live"
+            ? `Screens are showing ${onAir} — click to switch program (${progKey})`
+            : `Nothing on the screens — click to take Lyrics live (${progKey})`
         }
       >
         <span className={styles.onAirDot} />
-        {onAir ? `ON AIR · ${onAir.toUpperCase()}` : "STANDBY"}
+        <span className={styles.onAirText}>{onAir ? "ON AIR" : "STANDBY"}</span>
+        {onAir && <span className={styles.onAirSource}>{onAir}</span>}
       </button>
 
-      <button
-        className={`${styles.navBtn} ${panel === "settings" ? styles.navBtnActive : ""}`}
-        onClick={() => onPanel?.("settings")}
-        title="Display settings"
-      >
-        <Icon d={ICON_SETTINGS} />
-        <span>Settings</span>
-      </button>
-      <button
-        className={`${styles.navBtn} ${panel === "stream" ? styles.navBtnActive : ""}`}
-        onClick={() => onPanel?.("stream")}
-        title="YouTube Live streaming"
-      >
-        <Icon d={ICON_STREAM} />
-        <span>Stream</span>
-      </button>
+      <span className={styles.divider} />
+
+      <div className={styles.navActions}>
+        <button
+          className={`${styles.navBtn} ${panel === "settings" ? styles.navBtnActive : ""}`}
+          onClick={() => onPanel?.("settings")}
+          title="Display settings"
+          aria-pressed={panel === "settings"}
+        >
+          <Icon d={ICON_SETTINGS} />
+          <span>Settings</span>
+        </button>
+        <button
+          className={`${styles.navBtn} ${panel === "stream" ? styles.navBtnActive : ""}`}
+          onClick={() => onPanel?.("stream")}
+          title={`YouTube Live streaming — ${streamStatus.label.toLowerCase()}`}
+          aria-pressed={panel === "stream"}
+        >
+          <Icon d={ICON_STREAM} />
+          <span>Stream</span>
+          {streamBadge && (
+            <span className={styles.streamDot} data-tone={streamBadge} aria-hidden="true" />
+          )}
+        </button>
+      </div>
     </header>
   );
 }

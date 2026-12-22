@@ -42,6 +42,7 @@ export async function openSongSearch(url) {
     minHeight: 480,
     autoHideMenuBar: true,
     title: "Song Search",
+    icon: path.join(__dirname, "../assets/logo.png"),
     backgroundColor: "#1e1e1e",
     webPreferences: {
       preload: path.join(__dirname, "../preload/searchPreload.cjs"),
