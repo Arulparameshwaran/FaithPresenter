@@ -19,16 +19,10 @@ import { resolveBibleId, getChapterVerses } from "../services/apiBible.js";
 import { listCustomBibles, importBible, readLocalIndex, readLocalBook } from "../services/customBibles.js";
 import { listSongs, saveSong, deleteSong } from "../services/songs.js";
 import { StreamService } from "../services/streamService.js";
-import { RecordingService } from "../services/recordingService.js";
 import {
   saveStreamKey,
   removeStreamKey,
 } from "../services/streamCredentials.js";
-import {
-  createLocalLiveCaptureWindow,
-  createStreamCaptureWindow,
-  createStreamLiveWindow,
-} from "../windows/captureWindow.js";
 import { createStreamCaptureWindow, createStreamLiveWindow, captureFrame } from "../windows/captureWindow.js";
 
 let controlWindow;
@@ -40,10 +34,8 @@ let mediaWindow;
 let previewWindow;
 let liveWindow;
 let streamCaptureWindow;
-let localLiveCaptureWindow;
 let streamLiveWindow;
 let streamService;
-let recordingService;
 let store;
 let mediaStore;
 let mediaServer;
@@ -195,7 +187,7 @@ function scheduleDisplaySync() {
 }
 
 function broadcast(state) {
-  for (const win of [controlWindow, localLiveCaptureWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
+  for (const win of [controlWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
     if (win && !win.isDestroyed()) {
       win.webContents.send("presenter:state", state);
     }
@@ -205,7 +197,7 @@ function broadcast(state) {
 function broadcastMedia(state) {
   // controlWindow is included so the bible control UI can show/switch the
   // program source (Verses | Lyrics) and read preview/live-output state.
-  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, localLiveCaptureWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
+  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
     if (win && !win.isDestroyed()) {
       win.webContents.send("media:state", state);
     }
@@ -213,7 +205,7 @@ function broadcastMedia(state) {
 }
 
 function broadcastStream(status) {
-  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, localLiveCaptureWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
+  for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
     if (win && !win.isDestroyed()) {
       win.webContents.send("stream:status", status);
     }
@@ -248,105 +240,6 @@ async function ensureStreamCaptureTarget() {
   });
 }
 
-function broadcastRecording(status) {
-  for (const win of [controlWindow, mediaWindow]) {
-    if (win && !win.isDestroyed()) win.webContents.send("recording:status", status);
-  }
-}
-
-function resolvedDisplayComp() {
-  const state = mediaStore.state;
-  let comp =
-    state.displayProgram === "streamLive"
-      ? "streamLive"
-      : state.displayProgram === "selected"
-        ? (state.liveTarget === "streamLive" ? "streamLive" : "localLive")
-        : "localLive";
-  if (state.outputs?.[comp] === false) {
-    const other = comp === "localLive" ? "streamLive" : "localLive";
-    if (state.outputs?.[other] !== false) comp = other;
-  }
-  return comp;
-}
-
-function activeProgramAudio(comp) {
-  if (!mediaStore.state.programs?.[comp]) return false;
-  return (mediaStore.state[comp]?.layers || []).some((layer) => {
-    if (layer.visible === false || layer.previewOff) return false;
-    const shot = layer.shots?.find((item) => item.id === layer.activeShot) || layer.shots?.[0];
-    if (!shot || shot.muted || shot.volume === 0 || layer.muted || layer.volume === 0) return false;
-    const type = shot.type || layer.type;
-    if (type === "audio" || type === "video") {
-      return !!shot.media?.path && !!shot.playback?.playing;
-    }
-    return type === "mic" || type === "camAudio";
-  });
-}
-
-function findDisplayId(value) {
-  return [...displayWindowMap.keys()].find((id) => String(id) === String(value));
-}
-
-async function ensureLocalLiveCaptureTarget() {
-  if (liveWindow && !liveWindow.isDestroyed()) return;
-  if (localLiveCaptureWindow && !localLiveCaptureWindow.isDestroyed()) return;
-  localLiveCaptureWindow = await createLocalLiveCaptureWindow();
-  localLiveCaptureWindow.on("closed", () => {
-    localLiveCaptureWindow = null;
-  });
-}
-
-function recordingCapture() {
-  return {
-    displays: () => screen.getAllDisplays()
-      .filter((display) => {
-        const win = displayWindowMap.get(display.id);
-        return win && !win.isDestroyed();
-      })
-      .map((display) => ({
-        id: String(display.id),
-        label: display.id === screen.getPrimaryDisplay().id ? "Primary display" : `Display ${display.id}`,
-        width: display.bounds.width,
-        height: display.bounds.height,
-      })),
-    validate: (settings) => {
-      let comp;
-      if (settings.source === "display") {
-        if (findDisplayId(settings.displayId) === undefined) return null;
-        comp = resolvedDisplayComp();
-      } else {
-        comp = settings.source;
-      }
-      const audioAvailable = activeProgramAudio(comp);
-      return { comp, audioAvailable };
-    },
-    ensure: async (settings) => {
-      if (settings.mode !== "audioVideo") return;
-      if (settings.source === "display") {
-        if (findDisplayId(settings.displayId) === undefined) {
-          throw new Error("The selected physical display is no longer available");
-        }
-      } else if (settings.source === "localLive") {
-        await ensureLocalLiveCaptureTarget();
-      } else if (settings.source === "streamLive") {
-        await ensureStreamCaptureTarget();
-      }
-    },
-    get: (settings) => {
-      let win;
-      if (settings.source === "display") win = displayWindowMap.get(findDisplayId(settings.displayId));
-      else if (settings.source === "localLive") win = liveWindow || localLiveCaptureWindow;
-      else if (settings.source === "streamLive") win = streamLiveWindow || streamCaptureWindow;
-      return win && !win.isDestroyed() ? win.webContents : null;
-    },
-    release: (settings) => {
-      if (settings?.source === "localLive" && localLiveCaptureWindow && !localLiveCaptureWindow.isDestroyed()) {
-        localLiveCaptureWindow.close();
-      }
-    },
-  };
-}
-
 function registerIpc() {
   store.onChange((state) => {
     broadcast(state);
@@ -355,7 +248,6 @@ function registerIpc() {
 
   mediaStore.onChange((state) => {
     broadcastMedia(state);
-    recordingService?.refreshAudio();
     persist(mediaSettingsPath, saveTimers.media, () => ({
       preview: { layers: serializeLayers(state.preview.layers) },
       streamPreview: { layers: serializeLayers(state.streamPreview.layers) },
@@ -466,7 +358,7 @@ function registerIpc() {
   // to every window (including the sender, whose preview/live monitors also
   // render beat-synced shots).
   ipcMain.on("media:beats", (_e, payload) => {
-    for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, localLiveCaptureWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
+    for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
       if (win && !win.isDestroyed()) {
         win.webContents.send("media:beats", payload);
       }
@@ -560,52 +452,6 @@ function registerIpc() {
     streamService.writeAudio(pcm);
   });
 
-  // Recording uses its own FFmpeg process and private PCM channel. It never
-  // shares RTMPS state or stream:audio and is controlled only by editor windows.
-  const recordingSenderOk = (e) => {
-    const win = BrowserWindow.fromWebContents(e.sender);
-    return win === controlWindow || win === mediaWindow;
-  };
-  const guardRecording = (e) => {
-    if (!recordingSenderOk(e)) throw new Error("Recording controls are only available from the editor window");
-  };
-  ipcMain.handle("recording:getSources", (e) => {
-    guardRecording(e);
-    return recordingService.getSources();
-  });
-  ipcMain.handle("recording:chooseFolder", (e) => {
-    guardRecording(e);
-    return recordingService.chooseFolder(BrowserWindow.fromWebContents(e.sender));
-  });
-  ipcMain.handle("recording:start", (e, settings) => {
-    guardRecording(e);
-    return recordingService.start(settings);
-  });
-  ipcMain.handle("recording:pause", (e) => {
-    guardRecording(e);
-    return recordingService.pause();
-  });
-  ipcMain.handle("recording:resume", (e) => {
-    guardRecording(e);
-    return recordingService.resume();
-  });
-  ipcMain.handle("recording:stop", (e) => {
-    guardRecording(e);
-    return recordingService.stop();
-  });
-  ipcMain.handle("recording:openFolder", (e, filePath) => {
-    guardRecording(e);
-    const target = typeof filePath === "string"
-      ? recordingService.getStatus().history.find((entry) => entry.filePath === filePath)?.filePath
-      : recordingService.getStatus().folder;
-    if (target) shell.showItemInFolder(target);
-    else return shell.openPath(recordingService.getStatus().folder);
-    return true;
-  });
-  ipcMain.on("recording:audio", (e, pcm) => {
-    if (recordingSenderOk(e)) recordingService.writeAudio(pcm);
-  });
-
   ipcMain.on("media:openPreview", () => {
     if (previewWindow && !previewWindow.isDestroyed()) {
       previewWindow.focus();
@@ -635,11 +481,6 @@ function registerIpc() {
       win.on("closed", () => {
         liveWindow = null;
         mediaStore.setWindowFlag("localLive", false);
-        const recording = recordingService?.getStatus?.();
-        if (recording?.source === "localLive" && recording.mode === "audioVideo" &&
-            ["recording", "paused", "stopping"].includes(recording.state)) {
-          ensureLocalLiveCaptureTarget().catch((err) => console.error("Local Live recording target failed:", err));
-        }
       });
     });
   });
@@ -667,13 +508,10 @@ function registerIpc() {
         // capture window so the frame pump keeps working with the monitor
         // closed.
         const st = streamService?.getStatus?.();
-        const recording = recordingService?.getStatus?.();
         if (
-          (st &&
-            st.settings?.source === "program" &&
-            ["connecting", "live", "reconnecting", "stopping"].includes(st.state)) ||
-          (recording?.source === "streamLive" && recording.mode === "audioVideo" &&
-            ["recording", "paused", "stopping"].includes(recording.state))
+          st &&
+          st.settings?.source === "program" &&
+          ["connecting", "live", "reconnecting", "stopping"].includes(st.state)
         ) {
           ensureStreamCaptureTarget().catch(() => {});
         }
@@ -719,10 +557,6 @@ app.whenReady().then(async () => {
       frame: captureFrame,
     },
   });
-  recordingService = new RecordingService({
-    onStatus: broadcastRecording,
-    capture: recordingCapture(),
-  });
   registerIpc();
   controlWindow = await createControlWindow();
   await syncDisplayWindows();
@@ -751,7 +585,6 @@ app.on("before-quit", (e) => {
   if (streamQuitHandled) return;
   streamQuitHandled = true;
   e.preventDefault();
-  Promise.allSettled([streamService?.shutdown(), recordingService?.shutdown()])
   Promise.all([streamService?.shutdown()])
     .catch(() => {})
     .finally(() => app.quit());
