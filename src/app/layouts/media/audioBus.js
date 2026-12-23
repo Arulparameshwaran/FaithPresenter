@@ -440,26 +440,28 @@ export function detachChannel(chanId, scope = "localLive") {
   }
 }
 
-// ---------- program stream tap (master out -> ffmpeg stdin) ----------
+// ---------- program output taps (master out -> ffmpeg stdin) ----------
 //
-// Taps the streamLive program bus AFTER its EQ/reverb chain (the analyser sits at
-// the end of that chain, so it carries the processed master). Chunks of
-// interleaved Float32 stereo PCM at the context rate (pinned to 48 kHz) are
-// posted to the main process over stream:audio IPC and written to ffmpeg's
-// audio stdin pipe. The tap is a passive extra consumer — the monitor/sink
-// path to the speakers is untouched, so local audio output is preserved.
+// Passive extra consumers tapped off a scope's program bus AFTER its
+// EQ/reverb chain (the analyser sits at the end of that chain, so it
+// carries the processed master). Chunks of interleaved Float32 stereo PCM
+// at the context rate (pinned to 48 kHz) are posted over IPC and written
+// to an ffmpeg audio stdin pipe. Two independent taps exist:
+//  - stream tap (setStreamTap): feeds the RTMPS stream's audio pipe
+// The monitor/sink path to the speakers is untouched — local audio output
+// is preserved.
 
-const STREAM_TAP_CHUNK = 4096; // frames per IPC message (~85 ms @ 48 kHz)
+const TAP_CHUNK = 4096; // frames per IPC message (~85 ms @ 48 kHz)
 
 // AudioWorklet source is inlined and loaded through a Blob URL: under the
 // production file:// origin, addModule() of a bundled asset URL can be
 // blocked by module-script CORS rules, while blob: URLs load fine. If even
 // that fails, the ScriptProcessorNode fallback below takes over.
-const STREAM_TAP_WORKLET = `
-class FPStreamTap extends AudioWorkletProcessor {
+const TAP_WORKLET = `
+class FPProgramTap extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.chunk = ${STREAM_TAP_CHUNK};
+    this.chunk = ${TAP_CHUNK};
     this.buf = new Float32Array(this.chunk * 2);
     this.n = 0;
   }
@@ -483,150 +485,172 @@ class FPStreamTap extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("fp-stream-tap", FPStreamTap);
+registerProcessor("fp-program-tap", FPProgramTap);
 `;
 
-let tapNode = null; // AudioWorkletNode | ScriptProcessorNode
-let tapGain = null; // zero-gain bridge keeping the node in the render graph
-let tapPromise = null;
-let tapConnected = false;
-let tapConnectedScope = null;
-let tapWanted = false;
-let tapScope = "streamLive";
-let tapWarned = false;
+/**
+ * Build one program tap. `send(scope, arrayBuffer)` is invoked per PCM
+ * chunk.
+ */
+function makeProgramTap(send) {
+  let node = null; // AudioWorkletNode | ScriptProcessorNode
+  let gain = null; // zero-gain bridge keeping the node in the render graph
+  let promise = null;
+  let connected = false;
+  let connectedScope = null;
+  let wanted = false;
+  let scope = "streamLive";
+  let warned = false;
 
-function sendTapPcm(f32) {
-  try {
-    window.streamApi?.sendAudio?.(f32.buffer);
-  } catch {
-    /* stream stopped / IPC gone — main drops stray chunks anyway */
-  }
-}
-
-/** ScriptProcessor fallback: same chunking, done on the main thread. */
-function scriptTapProcess(ev) {
-  const buf = ev.inputBuffer;
-  const n = buf.length;
-  const ch1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
-  const left = buf.getChannelData(0);
-  const out = new Float32Array(n * 2);
-  for (let i = 0; i < n; i++) {
-    out[i * 2] = left[i];
-    out[i * 2 + 1] = ch1 ? ch1[i] : left[i];
-  }
-  sendTapPcm(out);
-}
-
-async function buildStreamTap(scope) {
-  const c = ensureAudio();
-  const bus = buses.get(scope);
-  if (!c || !bus) return null;
-  if (c.sampleRate !== 48000 && !tapWarned) {
-    tapWarned = true;
-    console.warn(
-      `stream tap: AudioContext ran at ${c.sampleRate} Hz, expected 48000 — stream audio may be mistimed`
-    );
-  }
-  // Zero-gain bridge to destination: keeps the tap node in the render
-  // graph (nodes with no path to destination are never pulled) without
-  // making it audible — the monitor chain remains the only speaker path.
-  const gain = c.createGain();
-  gain.gain.value = 0;
-  gain.connect(c.destination);
-  tapGain = gain;
-  try {
-    const url = URL.createObjectURL(
-      new Blob([STREAM_TAP_WORKLET], { type: "text/javascript" })
-    );
+  function sendPcm(f32) {
     try {
-      await c.audioWorklet.addModule(url);
-    } finally {
-      URL.revokeObjectURL(url);
+      send(scope, f32.buffer);
+    } catch {
+      /* consumer stopped / IPC gone — main drops stray chunks anyway */
     }
-    const node = new AudioWorkletNode(c, "fp-stream-tap", {
-      numberOfOutputs: 1,
-      outputChannelCount: [2],
-    });
-    node.port.onmessage = (ev) => {
-      const f32 = ev.data instanceof Float32Array ? ev.data : new Float32Array(ev.data);
-      sendTapPcm(f32);
-    };
-    return node;
-  } catch (err) {
-    console.warn("stream tap: AudioWorklet unavailable, using ScriptProcessor fallback:", err);
-    const node = c.createScriptProcessor(STREAM_TAP_CHUNK, 2, 2);
-    node.onaudioprocess = scriptTapProcess;
-    return node;
   }
+
+  /** ScriptProcessor fallback: same chunking, done on the main thread. */
+  function scriptTapProcess(ev) {
+    const buf = ev.inputBuffer;
+    const n = buf.length;
+    const ch1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
+    const left = buf.getChannelData(0);
+    const out = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      out[i * 2] = left[i];
+      out[i * 2 + 1] = ch1 ? ch1[i] : left[i];
+    }
+    sendPcm(out);
+  }
+
+  async function build(sc) {
+    const c = ensureAudio();
+    const bus = buses.get(sc);
+    if (!c || !bus) return null;
+    if (c.sampleRate !== 48000 && !warned) {
+      warned = true;
+      console.warn(
+        `program tap: AudioContext ran at ${c.sampleRate} Hz, expected 48000 — output audio may be mistimed`
+      );
+    }
+    // Zero-gain bridge to destination: keeps the tap node in the render
+    // graph (nodes with no path to destination are never pulled) without
+    // making it audible — the monitor chain remains the only speaker path.
+    const g = c.createGain();
+    g.gain.value = 0;
+    g.connect(c.destination);
+    gain = g;
+    try {
+      const url = URL.createObjectURL(
+        new Blob([TAP_WORKLET], { type: "text/javascript" })
+      );
+      try {
+        await c.audioWorklet.addModule(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      const nd = new AudioWorkletNode(c, "fp-program-tap", {
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+      });
+      nd.port.onmessage = (ev) => {
+        const f32 = ev.data instanceof Float32Array ? ev.data : new Float32Array(ev.data);
+        sendPcm(f32);
+      };
+      return nd;
+    } catch (err) {
+      console.warn("program tap: AudioWorklet unavailable, using ScriptProcessor fallback:", err);
+      const nd = c.createScriptProcessor(TAP_CHUNK, 2, 2);
+      nd.onaudioprocess = scriptTapProcess;
+      return nd;
+    }
+  }
+
+  function disconnect() {
+    const bus = buses.get(connectedScope);
+    if (node && connected) {
+      try {
+        bus?.analyser.disconnect(node);
+      } catch {
+        /* already disconnected */
+      }
+      try {
+        node.disconnect(); // node -> zero-gain bridge
+      } catch {
+        /* already disconnected */
+      }
+    }
+    connected = false;
+    connectedScope = null;
+  }
+
+  /** Enable/disable the tap. Idempotent; the node is built lazily on
+   *  first enable and kept (disconnected) afterwards. */
+  function set(enabled, sc = "streamLive") {
+    wanted = !!enabled;
+    scope = PROGRAM_SCOPES.has(sc) ? sc : "streamLive";
+    if (!enabled) {
+      disconnect();
+      return;
+    }
+    const c = ensureAudio();
+    const bus = buses.get(scope);
+    if (!c || !bus) return;
+    if (node) {
+      if (connected && connectedScope && connectedScope !== scope) {
+        disconnect();
+      }
+      if (!connected) {
+        try {
+          bus.analyser.connect(node);
+          node.connect(gain);
+          connected = true;
+          connectedScope = scope;
+        } catch {
+          /* already connected */
+        }
+      }
+      return;
+    }
+    if (promise) {
+      promise.then(() => {
+        if (wanted) set(true, scope);
+      });
+      return;
+    }
+    promise = build(scope).then((nd) => {
+      node = nd;
+      promise = null;
+      if (nd && wanted && !connected) {
+        bus.analyser.connect(nd);
+        nd.connect(gain);
+        connected = true;
+        connectedScope = scope;
+      }
+      return nd;
+    });
+  }
+
+  return { set };
 }
+
+// Stream tap: while a "program"-source stream is up, feed the processed
+// program master to ffmpeg's RTMPS audio stdin (untagged PCM — the stream
+// service owns exactly one audio pipe).
+const streamTap = makeProgramTap((_scope, buf) => {
+  try {
+    window.streamApi?.sendAudio?.(buf);
+  } catch {
+    /* stream stopped / IPC gone */
+  }
+});
 
 /**
- * Enable/disable the program-master stream tap. Idempotent; the node is
+ * Enable/disable the stream program-master tap. Idempotent; the node is
  * built lazily on first enable and kept (disconnected) afterwards.
  * Only meaningful in the control window — the sole audio authority.
  */
 export function setStreamTap(enabled, scope = "streamLive") {
-  tapWanted = !!enabled;
-  tapScope = PROGRAM_SCOPES.has(scope) ? scope : "streamLive";
-  if (!enabled) {
-    const bus = buses.get(tapScope);
-    if (tapNode && tapConnected) {
-      try {
-        bus?.analyser.disconnect(tapNode);
-      } catch {
-        /* already disconnected */
-      }
-      try {
-        tapNode.disconnect(); // node -> zero-gain bridge
-      } catch {
-        /* already disconnected */
-      }
-      tapConnected = false;
-      tapConnectedScope = null;
-    }
-    return;
-  }
-  const c = ensureAudio();
-  const bus = buses.get(tapScope);
-  if (!c || !bus) return;
-  if (tapNode) {
-    if (tapConnected && tapConnectedScope && tapConnectedScope !== tapScope) {
-      const oldBus = buses.get(tapConnectedScope);
-      try {
-        oldBus?.analyser.disconnect(tapNode);
-      } catch {
-        /* already disconnected */
-      }
-      tapConnected = false;
-      tapConnectedScope = null;
-    }
-    if (!tapConnected) {
-      try {
-        bus.analyser.connect(tapNode);
-        tapNode.connect(tapGain);
-        tapConnected = true;
-        tapConnectedScope = tapScope;
-      } catch {
-        /* already connected */
-      }
-    }
-    return;
-  }
-  if (tapPromise) {
-    tapPromise.then(() => {
-      if (tapWanted) setStreamTap(true, tapScope);
-    });
-    return;
-  }
-  tapPromise = buildStreamTap(tapScope).then((node) => {
-    tapNode = node;
-    tapPromise = null;
-    if (node && tapWanted && !tapConnected) {
-      bus.analyser.connect(node);
-      node.connect(tapGain);
-      tapConnected = true;
-      tapConnectedScope = tapScope;
-    }
-    return node;
-  });
+  streamTap.set(enabled, scope);
 }

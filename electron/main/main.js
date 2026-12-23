@@ -23,7 +23,7 @@ import {
   saveStreamKey,
   removeStreamKey,
 } from "../services/streamCredentials.js";
-import { createStreamCaptureWindow, createStreamLiveWindow } from "../windows/captureWindow.js";
+import { createStreamCaptureWindow, createStreamLiveWindow, captureFrame } from "../windows/captureWindow.js";
 
 let controlWindow;
 let displayWindows = [];
@@ -554,6 +554,7 @@ app.whenReady().then(async () => {
     capture: {
       ensure: ensureStreamCaptureTarget,
       get: streamWebContents,
+      frame: captureFrame,
     },
   });
   registerIpc();
@@ -584,7 +585,7 @@ app.on("before-quit", (e) => {
   if (streamQuitHandled) return;
   streamQuitHandled = true;
   e.preventDefault();
-  Promise.resolve(streamService?.shutdown())
+  Promise.all([streamService?.shutdown()])
     .catch(() => {})
     .finally(() => app.quit());
 });

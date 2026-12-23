@@ -8,7 +8,7 @@ import StreamSection from "./SettingsPanel/StreamSection.jsx";
  */
 export default function StreamPanel({ onClose }) {
   return (
-    <aside className={styles.panel}>
+    <aside className={styles.panel} data-fp-panel>
       <div className={styles.header}>
         <span>YouTube Live</span>
         <button className={styles.close} onClick={onClose}>✕</button>

@@ -74,6 +74,12 @@ export default function ControlLayout(){
             const tag = e.target?.tagName;
             if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
             if (e.key === "Escape") {
+                // Esc dismisses an open side panel first; only clears the
+                // screen when no panel is up.
+                if (panelRef.current) {
+                    setPanel(null);
+                    return;
+                }
                 window.presenter?.clearScreen();
                 return;
             }
@@ -102,6 +108,19 @@ export default function ControlLayout(){
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
     }, []);
+
+    // Light-dismiss: any mousedown outside an open side panel closes it.
+    // Panels mark their root with data-fp-panel; the click itself still
+    // reaches its target (single-click dismiss, no modal overlay).
+    useEffect(() => {
+        if (!panel) return;
+        const onDown = (e) => {
+            if (e.target?.closest?.("[data-fp-panel]")) return;
+            setPanel(null);
+        };
+        window.addEventListener("mousedown", onDown, true);
+        return () => window.removeEventListener("mousedown", onDown, true);
+    }, [panel]);
 
     return(
     <div className={styles.layout}>

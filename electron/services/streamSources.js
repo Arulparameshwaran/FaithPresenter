@@ -184,8 +184,10 @@ function startFramePump(cfg, capture) {
     if (!wc || wc.isDestroyed()) return;
     busy = true;
     try {
-      const img = await wc.capturePage();
-      if (stopped) return;
+      // capture.frame serves offscreen 'paint' images when provided —
+      // capturePage() on offscreen contents can hang and stall the pump.
+      const img = capture.frame ? await capture.frame(wc) : await wc.capturePage();
+      if (stopped || !img) return;
       const s = img.getSize();
       const sized =
         s.width === cfg.width && s.height === cfg.height

@@ -16,7 +16,7 @@ export default function TextPanel({ onClose }) {
   };
 
   return (
-    <aside className={styles.panel}>
+    <aside className={styles.panel} data-fp-panel>
       <div className={styles.header}>
         <span>Custom Text</span>
         <button className={styles.close} onClick={onClose}>✕</button>

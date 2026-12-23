@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
+import { findFfmpeg } from "./ffmpeg.js";
 import {
   credentialStatus,
   getStreamKey,
@@ -36,6 +37,13 @@ const EMIT_INTERVAL_MS = 500;
 // than ~2.7 s behind so a stalled encoder can't grow an unbounded queue.
 const MAX_AUDIO_CHUNK_BYTES = 256 * 1024;
 const AUDIO_STDIN_CAP_BYTES = 1024 * 1024;
+// The program audio input is `-re`-paced raw PCM on pipe:3 — if the
+// renderer tap stops (or never starts, e.g. bible on air), ffmpeg's read
+// blocks and the whole encode stalls. Keep the pipe fed with digital
+// silence whenever real chunks stop arriving.
+const AUDIO_KEEPALIVE_MS = 85; // ~one 4096-frame chunk @ 48 kHz
+const AUDIO_SILENCE = Buffer.alloc(4096 * 2 * 4);
+const AUDIO_STALL_MS = 1000;
 
 /** Protocol-evidence flags collected from ffmpeg's RTMP/TCP debug logs. */
 function freshLink() {
@@ -78,59 +86,6 @@ function saveSettingsFile(settings) {
   } catch (err) {
     console.error("Failed to save stream settings:", err.message);
   }
-}
-
-function executable(file) {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function probeFfmpeg(candidate) {
-  return new Promise((resolve) => {
-    let out = "";
-    let proc;
-    try {
-      proc = spawn(candidate, ["-hide_banner", "-version"], {
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-    } catch {
-      resolve(null);
-      return;
-    }
-    const done = (result) => {
-      clearTimeout(timer);
-      try { proc.kill(); } catch { /* already gone */ }
-      resolve(result);
-    };
-    const timer = setTimeout(() => done(null), 5000);
-    proc.on("error", () => done(null));
-    proc.stdout.on("data", (d) => { out += d.toString(); });
-    proc.on("close", () => {
-      const m = /ffmpeg version (\S+)/.exec(out);
-      done(m ? { path: candidate, version: m[1] } : null);
-    });
-  });
-}
-
-async function findFfmpeg() {
-  const candidates = [];
-  if (process.env.FFMPEG_PATH) candidates.push(process.env.FFMPEG_PATH);
-  candidates.push("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg");
-  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-    if (dir) candidates.push(path.join(dir, "ffmpeg"));
-  }
-  const seen = new Set();
-  for (const c of candidates) {
-    if (seen.has(c) || !executable(c)) continue;
-    seen.add(c);
-    const found = await probeFfmpeg(c);
-    if (found) return found;
-  }
-  return null;
 }
 
 export class StreamService {
@@ -360,6 +315,11 @@ export class StreamService {
       return;
     }
     this.proc = proc;
+    this.lastAudioAt = 0;
+    clearInterval(this.audioKeepalive);
+    this.audioKeepalive = this.audioPipe
+      ? setInterval(() => this._feedAudioKeepalive(), AUDIO_KEEPALIVE_MS)
+      : null;
 
     this.stderrTail = [];
     proc.stderr.on("data", (d) => {
@@ -388,6 +348,10 @@ export class StreamService {
     });
     proc.stdout.on("data", (d) => this._onProgress(d));
     proc.stdin.on("error", () => {}); // EPIPE once ffmpeg exits — harmless
+    // fd 3 (program PCM audio) needs the same EPIPE guard — a write racing
+    // ffmpeg's exit otherwise crashes the main process via an unhandled
+    // 'error' event on the socket.
+    proc.stdio[3]?.on("error", () => {});
     proc.on("error", (err) => {
       this.lastError = this._sanitize(err.message);
       this._onExit(null, null);
@@ -408,9 +372,16 @@ export class StreamService {
       if (eq < 0) continue;
       const k = line.slice(0, eq).trim();
       const v = line.slice(eq + 1).trim();
-      if (k === "out_time_us" || k === "out_time_ms") {
-        const us = k === "out_time_us" ? Number(v) : Number(v) * 1000;
-        this.stats.outTimeSec = Math.round(us / 1e6);
+      // out_time_us/out_time_ms units differ across ffmpeg builds (some
+      // emit ms, some µs under the ms key) — parse the canonical
+      // out_time=HH:MM:SS.ffffff string instead.
+      if (k === "out_time") {
+        const m = /(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)/.exec(v);
+        if (m) {
+          const sec =
+            Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+          this.stats.outTimeSec = Math.round(sec);
+        }
       } else if (k === "fps") {
         this.stats.fps = Math.round(Number(v) || 0);
       } else if (k === "bitrate") {
@@ -431,6 +402,8 @@ export class StreamService {
     if (!this.proc) return; // already handled (error+close double-fire)
     clearTimeout(this.connectTimer);
     clearTimeout(this.killTimer);
+    clearInterval(this.audioKeepalive);
+    this.audioKeepalive = null;
     this.proc = null;
     this.audioPipe = false;
     this.stats.videoStarted = false; // renderer tap gates on this — drop it now
@@ -541,8 +514,31 @@ export class StreamService {
     }
     try {
       s.write(Buffer.from(buf));
+      this.lastAudioAt = Date.now();
     } catch {
       /* EPIPE — ffmpeg already gone, _onExit will handle it */
+    }
+  }
+
+  /**
+   * Feed one silence chunk when the renderer's program tap isn't supplying
+   * audio (bible on air, or a mid-stream stall). Keeps ffmpeg's -re audio
+   * input from blocking the whole encode; same backpressure cap as
+   * writeAudio.
+   */
+  _feedAudioKeepalive() {
+    if (!this.audioPipe) return;
+    const s = this.proc?.stdio?.[3];
+    if (!s || s.destroyed) return;
+    if (Date.now() - this.lastAudioAt <= AUDIO_STALL_MS) return;
+    if (s.writableLength > AUDIO_STDIN_CAP_BYTES) {
+      this.stats.audioDropped += 1;
+      return;
+    }
+    try {
+      s.write(AUDIO_SILENCE);
+    } catch {
+      /* EPIPE — ffmpeg already gone */
     }
   }
 
