@@ -93,6 +93,22 @@ export async function createStreamCaptureWindow() {
   return window;
 }
 
+/** Hidden renderer for the independent Local Live program capture target. */
+export async function createLocalLiveCaptureWindow() {
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    show: false,
+    autoHideMenuBar: true,
+    title: "Local Live Capture",
+    icon: appIcon,
+    backgroundColor: "#000000",
+    webPreferences: streamWindowWebPreferences(),
+  });
+  await loadRenderer(window, "media-live");
+  return window;
+}
+
 /**
  * User-toggleable "Stream Live" program monitor — the SAME `?window=stream`
  * renderer as the hidden capture window (DisplayLayout program="streamLive"),
