@@ -11,7 +11,7 @@ export default function HistoryPanel({ onClose }) {
   };
 
   return (
-    <aside className={styles.panel}>
+    <aside className={styles.panel} data-fp-panel>
       <div className={styles.header}>
         <span>History (this session)</span>
         <button className={styles.close} onClick={onClose}>✕</button>

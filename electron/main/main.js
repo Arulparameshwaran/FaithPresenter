@@ -29,6 +29,7 @@ import {
   createStreamCaptureWindow,
   createStreamLiveWindow,
 } from "../windows/captureWindow.js";
+import { createStreamCaptureWindow, createStreamLiveWindow, captureFrame } from "../windows/captureWindow.js";
 
 let controlWindow;
 let displayWindows = [];
@@ -715,6 +716,7 @@ app.whenReady().then(async () => {
     capture: {
       ensure: ensureStreamCaptureTarget,
       get: streamWebContents,
+      frame: captureFrame,
     },
   });
   recordingService = new RecordingService({
@@ -750,6 +752,8 @@ app.on("before-quit", (e) => {
   streamQuitHandled = true;
   e.preventDefault();
   Promise.allSettled([streamService?.shutdown(), recordingService?.shutdown()])
+  Promise.all([streamService?.shutdown()])
+    .catch(() => {})
     .finally(() => app.quit());
 });
 

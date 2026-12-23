@@ -807,13 +807,6 @@ export default function MediaLayout({ embedded = false }) {
             onSelect={selectOutput}
           />
           <div className={styles.liveBody}>
-            <div className={styles.vizStrip}>
-              <div className={styles.vizLabel} data-tone={liveTone}>
-                {liveTarget === "streamLive" ? "STREAM" : "LOCAL"}
-              </div>
-              <LevelMeter scope={liveTarget} />
-              <MonitorAudioButton scope={liveTarget} />
-            </div>
             <div className={styles.monitorWrap}>
               <Monitor
                 label={COMP_LABELS[liveTarget] || liveTarget}
@@ -833,6 +826,13 @@ export default function MediaLayout({ embedded = false }) {
                   onSelectShot={() => {}}
                 />
               </Monitor>
+            </div>
+            <div className={styles.vizStrip}>
+              <div className={styles.vizLabel} data-tone={liveTone}>
+                {liveTarget === "streamLive" ? "STREAM" : "LOCAL"}
+              </div>
+              <LevelMeter scope={liveTarget} />
+              <MonitorAudioButton scope={liveTarget} />
             </div>
           </div>
         </div>

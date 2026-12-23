@@ -72,11 +72,26 @@ from another Electron app), unset it before running `electron .`.
   sync via `media:setLiveTarget`) resolved by `displayProgramComp()` in
   shared/media.js; the button label shows the effective output),
   `stream` (`streamLive` program output for
-  FFmpeg — hidden capture window; a user-toggleable visible variant also
+  FFmpeg — invisible capture window; a user-toggleable visible variant also
   exists via `media:openStreamLive`/`closeStreamLive`, `state.windows.streamLive`,
   but has no UI entry point currently), `media` (lazy standalone
   editor via `media:focus`), `media-preview`, `media-live`, `media-stream`
   (pop-out monitors).
+  IMPORTANT: FFmpeg capture windows MUST use `webPreferences.offscreen:true`
+  (see `offscreenWebPreferences`/`loadOffscreenRenderer` in
+  `electron/windows/captureWindow.js`). A `show:false` window gets NO
+  compositor BeginFrames on modern Chromium — rAF stalls and `capturePage()`
+  starves ffmpeg at out_time=0. A shown-but-transparent window is NOT a
+  fix: opacity hints are ignored by Wayland compositors, so a giant
+  "extra" window appears on the user's screen. Offscreen rendering paints
+  to a software surface with no mapped window — invisible everywhere —
+  and `webContents.startPainting()` drives frames. Frames reach the pump
+  via `captureFrame()` (captureWindow.js) which serves the latest 'paint'
+  NativeImage for offscreen contents — `capturePage()` on offscreen can
+  hang intermittently and stall the pump's busy flag forever. Visible
+  windows (Stream Live monitor) still use capturePage(). The audio pipe
+  (stdio[3]) MUST have an 'error' listener — EPIPE on ffmpeg exit otherwise
+  crashes main (same guard as stdin).
 - UI theme: design tokens in `src/shared/styles/variables.css` (deep navy dark
   + blue accent); shared control styles in `globals.css`; program transition
   keyframes in `src/app/layouts/transitions.css`.
@@ -128,7 +143,7 @@ from another Electron app), unset it before running `electron .`.
   Bounded retries (3 attempts, 2s/5s backoff), 25 s connect timeout,
   SIGTERM→4 s→SIGKILL, full cleanup on `before-quit`. Sources in
   `streamSources.js`: `testcard` (lavfi testsrc2 + sine) and `program`
-  (MJPEG frames `capturePage`'d ~fps from the hidden `?window=stream`
+  (MJPEG frames `capturePage`'d ~fps from the invisible `?window=stream`
   `streamLive` capture window — always independent of local displays —
   written to ffmpeg stdin fd 0 with wallclock timestamps; program audio is
   interleaved Float32 PCM stereo 48 kHz on stdin fd 3 (`pipe:3`, `-re`

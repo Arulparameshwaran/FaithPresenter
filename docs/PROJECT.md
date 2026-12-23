@@ -73,6 +73,7 @@ Window creation: `electron/windows/{controlWindow,displayWindow,mediaWindow}.js`
 | `streamService.js` | YouTube Live FFmpeg lifecycle (states, retries, progress parsing, sanitization) |
 | `streamCredentials.js` | safeStorage-encrypted stream key in `userData/stream-credentials.json` |
 | `streamSources.js` | Stream settings validation + FFmpeg arg builders + program frame pump |
+| `ffmpeg.js` | Shared FFmpeg executable discovery |
 
 ## IPC surface (preload → main)
 

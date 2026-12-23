@@ -20,6 +20,58 @@ function streamWindowWebPreferences() {
 }
 
 /**
+ * FFmpeg capture windows render OFFSCREEN: `show:false` alone gets no
+ * compositor BeginFrames on modern Chromium (rAF stalls, capturePage
+ * starves ffmpeg), and a shown-but-transparent window is unreliable on
+ * Wayland compositors (opacity hints are often ignored → a giant "extra"
+ * window appears on screen). Offscreen rendering paints to a software
+ * surface with no mapped window at all — invisible on every platform —
+ * and startPainting() drives frame production explicitly.
+ */
+function offscreenWebPreferences() {
+  return { ...streamWindowWebPreferences(), offscreen: true };
+}
+
+const latestFrames = new WeakMap(); // webContents → last painted NativeImage
+
+async function loadOffscreenRenderer(window, windowtype) {
+  const wc = window.webContents;
+  // 'paint' is the documented offscreen frame path — capturePage() on
+  // offscreen contents can hang intermittently, which would stall the
+  // ffmpeg frame pump forever (busy flag never clears).
+  wc.on("paint", (_e, _dirty, image) => latestFrames.set(wc, image));
+  await loadRenderer(window, windowtype);
+  wc.startPainting();
+}
+
+/**
+ * Frame source for the ffmpeg pump. Offscreen contents serve the latest
+ * 'paint' image (waiting briefly for the first one); visible windows —
+ * e.g. the toggleable Stream Live monitor — still use capturePage().
+ * Returns null when no frame is available in time (pump skips the slot).
+ */
+export function captureFrame(wc) {
+  if (!wc || wc.isDestroyed()) return Promise.resolve(null);
+  if (typeof wc.isOffscreen !== "function" || !wc.isOffscreen()) {
+    return wc.capturePage();
+  }
+  const cached = latestFrames.get(wc);
+  if (cached) return Promise.resolve(cached);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      wc.removeListener("paint", onPaint);
+      resolve(null);
+    }, 500);
+    const onPaint = (_e, _dirty, image) => {
+      clearTimeout(timer);
+      wc.removeListener("paint", onPaint);
+      resolve(image);
+    };
+    wc.on("paint", onPaint);
+  });
+}
+
+/**
  * Hidden 1280x720 window rendering the independent `streamLive` program
  * (Verses or Lyrics on air for the stream only). Used as the FFmpeg frame
  * source for "program" streaming so stream output never mirrors whatever
@@ -35,9 +87,9 @@ export async function createStreamCaptureWindow() {
     title: "Stream Capture",
     icon: appIcon,
     backgroundColor: "#000000",
-    webPreferences: streamWindowWebPreferences(),
+    webPreferences: offscreenWebPreferences(),
   });
-  await loadRenderer(window, "stream");
+  await loadOffscreenRenderer(window, "stream");
   return window;
 }
 

@@ -176,7 +176,7 @@ export default function SettingsPanel({ onClose }) {
   };
 
   return (
-    <aside className={styles.panel}>
+    <aside className={styles.panel} data-fp-panel>
       <div className={styles.header}>
         <span>Settings</span>
         <button className={styles.close} onClick={onClose}>✕</button>
