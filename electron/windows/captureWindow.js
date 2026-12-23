@@ -94,6 +94,27 @@ export async function createStreamCaptureWindow() {
 }
 
 /**
+ * Hidden offscreen renderer for the independent Local Live program capture
+ * target. Same constraints as the stream capture window: `show:false`
+ * alone gets no compositor BeginFrames, so it must render offscreen and
+ * serve frames through captureFrame().
+ */
+export async function createLocalLiveCaptureWindow() {
+  const window = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    show: false,
+    autoHideMenuBar: true,
+    title: "Local Live Capture",
+    icon: appIcon,
+    backgroundColor: "#000000",
+    webPreferences: offscreenWebPreferences(),
+  });
+  await loadOffscreenRenderer(window, "media-live");
+  return window;
+}
+
+/**
  * User-toggleable "Stream Live" program monitor — the SAME `?window=stream`
  * renderer as the hidden capture window (DisplayLayout program="streamLive"),
  * just visible. capturePage() works on it identically, so while it is open

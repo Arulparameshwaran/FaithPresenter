@@ -182,3 +182,22 @@ from another Electron app), unset it before running `electron .`.
   opened via the Verses bar Stream button, the top-toolbar Stream button,
   or View → Stream settings; it is part of `PANEL_CYCLE` like the other
   side panels. Validation checklist: docs/YOUTUBE_LIVE_VALIDATION.md.
+- Local recording — `electron/services/recordingService.js` owns one FFmpeg
+  child per recording (MKV/MP4 H.264+AAC or MP3 audio-only; 480p/720p/1080p30;
+  QSV auto-detected with libx264 fallback). Sources: `display` (a
+  `displayWindowMap` window), `localLive`, `streamLive` — the latter two
+  capture the same program renderers streaming uses, including the hidden
+  offscreen `createLocalLiveCaptureWindow()` (`?window=media-live`) created
+  on demand. Video frames are MJPEG over ffmpeg stdin fd 0 via the frame
+  pump, which must use `capture.frame` (`captureFrame` in
+  captureWindow.js) — capturePage() hangs on offscreen contents. Program
+  audio is a SECOND independent tap: `audioBus.setRecordingTap` →
+  `recording:audio` IPC → `RecordingService.writeAudio` → fd 3 (`pipe:3`,
+  `-re` paced f32le 48 kHz), with the same silence keepalive as
+  StreamService so a stalled tap can't freeze the encode. Lifecycle
+  offline → recording ⇄ paused → stopping → offline/error; pause/resume is
+  SIGSTOP/SIGCONT (unavailable on Windows). `recording:*` IPC is whitelisted
+  to control/media windows; settings re-validated via
+  `sanitizeRecordingSettings` (recordingConfig.js). UI: Record button +
+  `RecordingPopover` in the control Toolbar with REC indicator; history in
+  `userData/recording-history.json`. Test: `npm run test:recording`.

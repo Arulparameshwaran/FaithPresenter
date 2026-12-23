@@ -1,4 +1,5 @@
 .toolbar{
+    position:relative;
     grid-area:toolbar;
     display:flex;
     align-items:center;
@@ -216,6 +217,44 @@
 }
 .streamDot[data-tone="warn"]{
     background:var(--color-warning);
+}
+.recordIndicator{
+    display:flex;
+    align-items:center;
+    gap:6px;
+    padding:6px 9px;
+    border:1px solid var(--color-live-border);
+    border-radius:var(--radius-sm);
+    color:var(--color-live-text);
+    background:var(--color-live-soft);
+    cursor:pointer;
+    font:inherit;
+    font-size:.68rem;
+    font-variant-numeric:tabular-nums;
+    white-space:nowrap;
+}
+.recordIndicatorDot{
+    width:7px;
+    height:7px;
+    flex:none;
+    border-radius:50%;
+    background:var(--color-live);
+    box-shadow:0 0 7px var(--color-live);
+    animation:onAirPulse 1.4s ease-in-out infinite;
+}
+.recordIndicator[data-paused="true"] .recordIndicatorDot{
+    animation:none;
+}
+.recordIndicator strong{
+    font-size:.7rem;
+    letter-spacing:.04em;
+}
+.recordIndicator time{
+    font-variant-numeric:tabular-nums;
+}
+.recordIndicatorDetails{
+    color:var(--color-text-secondary);
+    font-size:.63rem;
 }
 @media (max-width:1120px){
     .brandSub{ display:none; }
