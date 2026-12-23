@@ -117,19 +117,3 @@ contextBridge.exposeInMainWorld("streamApi", {
   stop: () => ipcRenderer.invoke("stream:stop"),
   sendAudio: (pcm) => ipcRenderer.send("stream:audio", pcm),
 });
-
-contextBridge.exposeInMainWorld("recordingApi", {
-  getSources: () => ipcRenderer.invoke("recording:getSources"),
-  onStatus: (callback) => {
-    const listener = (_event, status) => callback(status);
-    ipcRenderer.on("recording:status", listener);
-    return () => ipcRenderer.removeListener("recording:status", listener);
-  },
-  chooseFolder: () => ipcRenderer.invoke("recording:chooseFolder"),
-  start: (settings) => ipcRenderer.invoke("recording:start", settings),
-  pause: () => ipcRenderer.invoke("recording:pause"),
-  resume: () => ipcRenderer.invoke("recording:resume"),
-  stop: () => ipcRenderer.invoke("recording:stop"),
-  openFolder: (filePath) => ipcRenderer.invoke("recording:openFolder", filePath),
-  sendAudio: (pcm) => ipcRenderer.send("recording:audio", pcm),
-});

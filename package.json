@@ -12,7 +12,6 @@
     "lint": "eslint .",
     "test:search": "node scripts/check-tamil-search.mjs",
     "test:output": "node scripts/check-output-status.mjs",
-    "test:recording": "node scripts/test-recording-config.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
