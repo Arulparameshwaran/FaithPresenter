@@ -630,3 +630,147 @@ export function setStreamTap(enabled, scope = "streamLive") {
     return node;
   });
 }
+
+// Recording has a separate node and IPC channel: enabling it can never
+// change the stream tap's scope, state, or RTMPS audio feed.
+let recordingTapNode = null;
+let recordingTapGain = null;
+let recordingTapPromise = null;
+let recordingTapConnected = false;
+let recordingTapScope = null;
+let recordingTapWanted = false;
+let recordingTapWarned = false;
+
+const RECORDING_TAP_WORKLET = `
+class FPRecordingTap extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.chunk = ${STREAM_TAP_CHUNK};
+    this.buf = new Float32Array(this.chunk * 2);
+    this.n = 0;
+  }
+  flush() {
+    const out = this.buf.slice(0, this.n * 2);
+    this.port.postMessage(out, [out.buffer]);
+    this.n = 0;
+  }
+  process(inputs) {
+    const inp = inputs[0];
+    if (inp && inp.length) {
+      const L = inp[0];
+      const R = inp.length > 1 ? inp[1] : inp[0];
+      for (let i = 0; i < L.length; i++) {
+        if (this.n >= this.chunk) this.flush();
+        this.buf[this.n * 2] = L[i];
+        this.buf[this.n * 2 + 1] = R[i];
+        this.n++;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("fp-recording-tap", FPRecordingTap);
+`;
+
+function sendRecordingPcm(pcm) {
+  try {
+    window.recordingApi?.sendAudio?.(pcm.buffer);
+  } catch {
+    /* Recording IPC may close between tap callbacks. */
+  }
+}
+
+function scriptRecordingTapProcess(event) {
+  const buffer = event.inputBuffer;
+  const left = buffer.getChannelData(0);
+  const right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
+  const pcm = new Float32Array(buffer.length * 2);
+  for (let i = 0; i < buffer.length; i++) {
+    pcm[i * 2] = left[i];
+    pcm[i * 2 + 1] = right[i];
+  }
+  sendRecordingPcm(pcm);
+}
+
+async function buildRecordingTap(scope) {
+  const c = ensureAudio();
+  const bus = buses.get(scope);
+  if (!c || !bus) return null;
+  const gain = c.createGain();
+  gain.gain.value = 0;
+  gain.connect(c.destination);
+  recordingTapGain = gain;
+  try {
+    const url = URL.createObjectURL(new Blob([RECORDING_TAP_WORKLET], { type: "text/javascript" }));
+    try {
+      await c.audioWorklet.addModule(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    const node = new AudioWorkletNode(c, "fp-recording-tap", {
+      numberOfOutputs: 1,
+      outputChannelCount: [2],
+    });
+    node.port.onmessage = (event) => {
+      const pcm = event.data instanceof Float32Array ? event.data : new Float32Array(event.data);
+      sendRecordingPcm(pcm);
+    };
+    return node;
+  } catch (error) {
+    if (!recordingTapWarned) {
+      recordingTapWarned = true;
+      console.warn("recording tap: AudioWorklet unavailable, using ScriptProcessor fallback:", error);
+    }
+    const node = c.createScriptProcessor(STREAM_TAP_CHUNK, 2, 2);
+    node.onaudioprocess = scriptRecordingTapProcess;
+    return node;
+  }
+}
+
+export function setRecordingTap(enabled, scope = "localLive") {
+  recordingTapWanted = !!enabled && PROGRAM_SCOPES.has(scope);
+  const requestedScope = PROGRAM_SCOPES.has(scope) ? scope : "localLive";
+  if (!recordingTapWanted) {
+    const bus = buses.get(recordingTapScope);
+    if (recordingTapNode && recordingTapConnected) {
+      try { bus?.analyser.disconnect(recordingTapNode); } catch { /* already disconnected */ }
+      try { recordingTapNode.disconnect(); } catch { /* already disconnected */ }
+      recordingTapConnected = false;
+      recordingTapScope = null;
+    }
+    return;
+  }
+  if (recordingTapPromise) {
+    recordingTapPromise.then(() => {
+      if (recordingTapWanted) setRecordingTap(true, requestedScope);
+    });
+    return;
+  }
+  if (recordingTapNode && recordingTapConnected && recordingTapScope !== requestedScope) {
+    try { buses.get(recordingTapScope)?.analyser.disconnect(recordingTapNode); } catch { /* disconnected */ }
+    try { recordingTapNode.disconnect(); } catch { /* disconnected */ }
+    recordingTapConnected = false;
+    recordingTapScope = null;
+  }
+  const bus = buses.get(requestedScope);
+  if (!bus) return;
+  if (recordingTapNode) {
+    if (!recordingTapConnected) {
+      bus.analyser.connect(recordingTapNode);
+      recordingTapNode.connect(recordingTapGain);
+      recordingTapConnected = true;
+      recordingTapScope = requestedScope;
+    }
+    return;
+  }
+  recordingTapPromise = buildRecordingTap(requestedScope).then((node) => {
+    recordingTapNode = node;
+    recordingTapPromise = null;
+    if (node && recordingTapWanted && !recordingTapConnected) {
+      buses.get(requestedScope)?.analyser.connect(node);
+      node.connect(recordingTapGain);
+      recordingTapConnected = true;
+      recordingTapScope = requestedScope;
+    }
+  });
+}

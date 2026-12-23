@@ -499,6 +499,25 @@ export default function MediaEngine() {
     bus.setStreamTap(active, "streamLive");
   }, [streamState, state?.programs?.streamLive]);
 
+  // Recording receives a second independent master tap over recording:audio.
+  // It follows the currently selected display program without re-routing the
+  // stream tap or changing any composition state.
+  useEffect(() => {
+    const api = window.recordingApi;
+    if (!api) return undefined;
+    const unsubscribe = api.onStatus((recording) => {
+      const active =
+        recording.state === "recording" &&
+        recording.audioAvailable === true &&
+        !!recording.audioScope;
+      bus.setRecordingTap(active, recording.audioScope || "localLive");
+    });
+    return () => {
+      unsubscribe?.();
+      bus.setRecordingTap(false);
+    };
+  }, []);
+
   // Cleanup on unmount
   useEffect(() => {
     const map = entries.current;
