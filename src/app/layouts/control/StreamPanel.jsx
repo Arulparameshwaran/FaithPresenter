@@ -13,7 +13,9 @@ export default function StreamPanel({ onClose }) {
         <span>YouTube Live</span>
         <button className={styles.close} onClick={onClose}>✕</button>
       </div>
-      <StreamSection />
+      <div className={styles.scrollBody}>
+        <StreamSection />
+      </div>
     </aside>
   );
 }

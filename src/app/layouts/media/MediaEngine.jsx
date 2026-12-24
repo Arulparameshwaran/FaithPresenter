@@ -185,6 +185,7 @@ export default function MediaEngine() {
     if (src && el.getAttribute("src") !== src) {
       el.src = src;
       e.endedFlag = false;
+      e.reportedTime = null; // new source — re-sync to the shared clock
     }
     el.playbackRate = layer.playbackRate ?? 1;
     const pb = layer.playback || {};
@@ -202,10 +203,16 @@ export default function MediaEngine() {
     if (inPt > 0) target = Math.max(target, inPt);
     if (end > 0) target = Math.min(target, end);
     if (el.readyState >= 1) {
-      // Loop-aware drift: playback.time can still hold the pre-wrap (~end)
-      // time for one report cycle while currentTime already wrapped — compare
-      // modulo duration so the wrap isn't "corrected" back to the tail.
-      let diff = target - el.currentTime;
+      // Drift correction must compare the shared clock against the last
+      // time WE reported — never against live currentTime. pb.time is our
+      // own report echoed back through the store, so it always lags
+      // currentTime by the IPC+broadcast roundtrip; comparing to
+      // currentTime made every state burst (each slide take, each 4 Hz
+      // report under load) look like >0.6 s of "drift" and seeked playback
+      // backwards — the audible 1-2 s repeat loop. diff > tolerance now
+      // means the clock genuinely moved (scrub/pause/play from the UI).
+      const basis = e.reportedTime ?? el.currentTime;
+      let diff = target - basis;
       if (looping && Number.isFinite(dur) && dur > 0) {
         if (el.loop) {
           diff -= Math.round(diff / dur) * dur;
@@ -218,6 +225,7 @@ export default function MediaEngine() {
       if (Math.abs(diff) > SEEK_TOLERANCE) {
         try {
           el.currentTime = target;
+          e.reportedTime = target; // don't re-seek until the clock moves again
         } catch {
           /* seek raced with metadata load */
         }
@@ -298,10 +306,12 @@ export default function MediaEngine() {
       const ended =
         !!e.el.ended ||
         (!looping && end > 0 && (e.el.currentTime || 0) >= end - 0.08);
+      const t = e.el.currentTime || 0;
+      e.reportedTime = t; // drift checks compare the store clock to THIS
       updates.push({
         comp: e.comp,
         layerId: e.layerId,
-        time: e.el.currentTime || 0,
+        time: t,
         duration: Number.isFinite(e.el.duration) ? e.el.duration : 0,
         ended,
       });
@@ -327,6 +337,7 @@ export default function MediaEngine() {
       endedFlag: false,
       awaitingGesture: false,
       lastPlaying: false,
+      reportedTime: null, // last time value this entry pushed to the store
     };
 
     if (CAPTURE_KINDS.has(entry.kind)) {

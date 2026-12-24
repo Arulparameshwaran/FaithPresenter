@@ -44,6 +44,17 @@ export default function HotkeyEditor({ open, onClose }) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open, capture]);
 
+  // Escape closes the whole modal when no key is being captured (while
+  // capturing, the listener above uses Esc to cancel the capture instead).
+  useEffect(() => {
+    if (!open || capture) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, capture, onClose]);
+
   if (!open) return null;
 
   // warn about duplicate bindings (first action wins at runtime)

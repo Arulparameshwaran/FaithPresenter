@@ -22,6 +22,7 @@ export default function TextPanel({ onClose }) {
         <button className={styles.close} onClick={onClose}>✕</button>
       </div>
 
+      <div className={styles.scrollBody}>
       <div className={styles.section}>
         <label className={styles.row}>
           <span>Title</span>
@@ -49,6 +50,7 @@ export default function TextPanel({ onClose }) {
       </button>
       <div className={styles.hint}>
         Each line becomes a row on the display. Uses the font, size, weight and colors from Display Settings.
+      </div>
       </div>
     </aside>
   );

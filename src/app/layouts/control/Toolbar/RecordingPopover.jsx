@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import styles from "./RecordingPopover.module.css";
 
 const DEFAULTS = {
@@ -36,6 +36,7 @@ export default function RecordingPopover({ onClose }) {
   const [status, setStatus] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const rootRef = useRef(null);
   const api = window.recordingApi;
   const active = ["recording", "paused", "stopping"].includes(status?.state) ||
     (status?.state === "error" && !!status.outputPath);
@@ -64,6 +65,26 @@ export default function RecordingPopover({ onClose }) {
     };
   }, [api]);
 
+  // Light-dismiss: Escape or a press anywhere outside the popover closes it.
+  // Listen on pointerdown (not click) so the press that opens the popover
+  // cannot be seen as an outside click, and ignore the toolbar triggers —
+  // their own click handlers toggle the popover open/closed.
+  useEffect(() => {
+    const onDown = (e) => {
+      if (e.target?.closest?.("[data-recording-trigger]")) return;
+      if (rootRef.current && !rootRef.current.contains(e.target)) onClose?.();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+
   const update = (patch) => setSettings((current) => ({ ...current, ...patch }));
   const run = async (action) => {
     setBusy(true);
@@ -81,7 +102,7 @@ export default function RecordingPopover({ onClose }) {
   const stop = () => run(() => api.stop());
 
   return (
-    <section className={styles.popover} aria-label="Recording controls">
+    <section ref={rootRef} className={styles.popover} aria-label="Recording controls">
       <header className={styles.header}>
         <div>
           <strong>Recording</strong>

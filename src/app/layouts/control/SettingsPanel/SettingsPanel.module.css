@@ -124,6 +124,18 @@
     padding:var(--spacing-xs) 0;
     background:var(--color-surface);
 }
+/* Scrollable body for panels that render sections directly (StreamPanel) —
+   .panel itself is overflow:hidden so without this the bottom sections
+   (incl. the stream Start/Stop controls) are clipped unreachable. */
+.scrollBody{
+    flex:1;
+    min-height:0;
+    overflow-y:auto;
+    scrollbar-width:thin;
+    display:flex;
+    flex-direction:column;
+    gap:var(--spacing-sm);
+}
 .section{
     display:flex;
     flex-direction:column;
@@ -403,6 +415,11 @@
 .streamActions .button{
     flex:1;
     text-align:center;
+}
+.streamToggle{
+    width:100%;
+    padding:10px var(--spacing-md);
+    font-size:0.95rem;
 }
 .buttonStop{
     background:none;

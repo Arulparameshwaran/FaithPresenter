@@ -149,6 +149,28 @@ export default function StreamSection() {
         )}
       </Section>
 
+      <Section title="Stream">
+        <button
+          className={`${styles.button} ${styles.streamToggle} ${active ? styles.buttonStop : ""}`}
+          onClick={active ? onStop : onStart}
+          disabled={busy || (active ? state === "stopping" : !canStart)}
+        >
+          {active
+            ? state === "stopping"
+              ? "Stopping…"
+              : "Stop stream"
+            : state === "error"
+              ? "Retry stream"
+              : "Start streaming"}
+        </button>
+        {!creds.configured && (
+          <div className={styles.hint}>Save a stream key below to enable streaming.</div>
+        )}
+        {ffmpeg.checking && creds.configured && (
+          <div className={styles.hint}>Checking for FFmpeg…</div>
+        )}
+      </Section>
+
       <Section title="Ingest server & stream key">
         {creds.configured && !editingKey ? (
           <div className={styles.keySaved}>
@@ -306,27 +328,6 @@ export default function StreamSection() {
         </div>
       </Section>
 
-      <Section title="Stream control">
-        <div className={styles.streamActions}>
-          <button
-            className={styles.button}
-            onClick={onStart}
-            disabled={!canStart}
-          >
-            {state === "error" ? "Retry stream" : "Start streaming"}
-          </button>
-          <button
-            className={`${styles.button} ${styles.buttonStop}`}
-            onClick={onStop}
-            disabled={!active}
-          >
-            {state === "stopping" ? "Stopping…" : "Stop"}
-          </button>
-        </div>
-        {!creds.configured && (
-          <div className={styles.hint}>Save a stream key above to enable streaming.</div>
-        )}
-      </Section>
     </>
   );
 }

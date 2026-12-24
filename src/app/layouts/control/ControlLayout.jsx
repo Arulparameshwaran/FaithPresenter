@@ -71,15 +71,16 @@ export default function ControlLayout(){
     //   ESC           — clear the presentation display (fixed, not rebindable)
     useEffect(() => {
         const onKey = (e) => {
+            // Esc dismisses an open side panel first — even while typing in
+            // one of its fields (e.g. the stream key input). Only clears
+            // the screen when no panel is up and not typing.
+            if (e.key === "Escape" && panelRef.current) {
+                setPanel(null);
+                return;
+            }
             const tag = e.target?.tagName;
             if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || e.target?.isContentEditable) return;
             if (e.key === "Escape") {
-                // Esc dismisses an open side panel first; only clears the
-                // screen when no panel is up.
-                if (panelRef.current) {
-                    setPanel(null);
-                    return;
-                }
                 window.presenter?.clearScreen();
                 return;
             }

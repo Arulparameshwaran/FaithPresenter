@@ -87,6 +87,14 @@ export function sanitizeStreamSettings(raw = {}) {
 /** Default YouTube Live RTMPS ingest server (key appended at spawn time). */
 export const DEFAULT_INGEST_URL = "rtmps://a.rtmps.youtube.com/live2";
 
+// YouTube's plain-RTMP ingest hosts are not valid RTMPS endpoints. When a
+// user pastes either the legacy rtmp:// URL or manually upgrades only the
+// scheme, map the hostname to the matching encrypted ingest host.
+const YOUTUBE_RTMP_TO_RTMPS_HOSTS = {
+  "a.rtmp.youtube.com": "a.rtmps.youtube.com",
+  "b.rtmp.youtube.com": "b.rtmps.youtube.com",
+};
+
 /**
  * Validate + normalize a user-supplied ingest server URL. `rtmp://` input is
  * accepted but always upgraded to `rtmps://` — the stream must never go out
@@ -105,6 +113,8 @@ export function normalizeIngestUrl(input, fallback = DEFAULT_INGEST_URL) {
   }
   if (u.protocol === "rtmp:") u.protocol = "rtmps:";
   if (u.protocol !== "rtmps:") return "";
+  const rtmpsHost = YOUTUBE_RTMP_TO_RTMPS_HOSTS[u.hostname];
+  if (rtmpsHost) u.hostname = rtmpsHost;
   u.username = "";
   u.password = "";
   u.search = "";
@@ -234,6 +244,9 @@ export function encoderOutputArgs(cfg, url) {
           "-c:v", "libx264",
           "-preset", "veryfast",
           "-tune", "zerolatency",
+          // No B-frames: they add encoder reordering delay for zero benefit
+          // on a live ingest feed.
+          "-bf", "0",
           "-b:v", vb,
           "-maxrate", vb,
           "-bufsize", buf,

@@ -23,6 +23,7 @@ import { RecordingService } from "../services/recordingService.js";
 import {
   saveStreamKey,
   removeStreamKey,
+  clearStreamCredentials,
 } from "../services/streamCredentials.js";
 import {
   createLocalLiveCaptureWindow,
@@ -712,6 +713,9 @@ app.whenReady().then(async () => {
   store = new PresenterStore(readJson(settingsPath));
   mediaStore = new MediaStore(readJson(mediaSettingsPath));
   mediaStore.setMediaBase(mediaServer.base);
+  // Stream keys/URLs are session-only — wipe any stored credentials so a
+  // key can never silently persist across launches.
+  clearStreamCredentials();
   streamService = new StreamService({
     onStatus: broadcastStream,
     capture: {

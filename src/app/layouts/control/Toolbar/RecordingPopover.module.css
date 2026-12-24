@@ -1,10 +1,14 @@
 .popover{
-    position:absolute;
-    top:calc(100% + 8px);
+    /* Portaled to document.body (outside the toolbar's stacking context) so
+       it can paint above side panels. Because the portal is not anchored to
+       the toolbar, position it against the viewport — `top:100%` here would
+       resolve against the full-height body and place it off-screen. */
+    position:fixed;
+    top:calc(var(--toolbar-height) + 8px);
     right:12px;
-    z-index:120;
+    z-index:calc(var(--z-panel) + 10);
     width:min(360px,calc(100vw - 24px));
-    max-height:calc(100vh - 76px);
+    max-height:calc(100vh - var(--toolbar-height) - 24px);
     overflow:auto;
     padding:14px;
     border:1px solid var(--color-border-strong);

@@ -200,6 +200,16 @@ export default function AppMenu({ workspace, onWorkspace, onPanel, onCyclePanel 
     };
   }, [open]);
 
+  // The About dialog has no dropdown state — give it its own Escape close.
+  useEffect(() => {
+    if (!aboutOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setAboutOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [aboutOpen]);
+
   const hk = getHotkeys();
 
   return (

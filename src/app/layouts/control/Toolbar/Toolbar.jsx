@@ -1,5 +1,6 @@
 import styles from "./Toolbar.module.css";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import AppMenu from "../AppMenu.jsx";
 import logoMark from "../../../../assets/logo-mark.png";
 import { usePresenterState } from "../../../../shared/presenter";
@@ -104,6 +105,8 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
     ? "MP3"
     : (recordingStatus?.settings?.container || "MKV").toUpperCase();
 
+  const toggleRecording = () => setRecordingOpen((open) => !open);
+
   return (
     <header className={styles.toolbar}>
       <div className={styles.brand} title="FaithPresenter">
@@ -179,6 +182,7 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
           <button
             type="button"
             className={styles.recordIndicator}
+            data-recording-trigger
             data-paused={recordingStatus.state === "paused"}
             onClick={() => setRecordingOpen(true)}
             title={`${recordingStatus.state === "paused" ? "Recording paused" : "Recording"} · ${recordingSource} · ${recordingFormat}`}
@@ -204,8 +208,9 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
         </button>
         <button
           className={styles.navBtn}
-          onClick={() => setRecordingOpen((open) => !open)}
-          title="Local recording"
+          onClick={toggleRecording}
+          data-recording-trigger
+          title="Recording controls"
           aria-expanded={recordingOpen}
           aria-label="Recording controls"
         >
@@ -213,7 +218,10 @@ export default function Toolbar({ workspace = "verses", onWorkspace, panel, onPa
           <span>Record</span>
         </button>
       </div>
-      {recordingOpen && <RecordingPopover onClose={() => setRecordingOpen(false)} />}
+      {recordingOpen && createPortal(
+        <RecordingPopover onClose={() => setRecordingOpen(false)} />,
+        document.body,
+      )}
     </header>
   );
 }

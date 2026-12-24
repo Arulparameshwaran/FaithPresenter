@@ -74,6 +74,7 @@ export function normalizeStreamKey(input) {
   // Tolerate a pasted full URL — the key is always the last path segment.
   const q = key.indexOf("?");
   if (q >= 0) key = key.slice(0, q);
+  key = key.replace(/\/+$/, "");
   if (key.includes("/")) key = key.slice(key.lastIndexOf("/") + 1);
   if (key.length < 8 || key.length > 256) return "";
   if (/\s/.test(key)) return "";
@@ -112,7 +113,10 @@ export function maskedStreamKey() {
 export function getStreamUrl() {
   const key = getStreamKey();
   if (!key) return "";
-  return `${resolveServerUrl()}/${key}`;
+  const base = resolveServerUrl();
+  // Guard against a stored URL that already ends with the key (legacy
+  // double-append state) — never emit …/<key>/<key>.
+  return base.endsWith(`/${key}`) ? base : `${base}/${key}`;
 }
 
 /**
@@ -127,12 +131,13 @@ export function saveStreamKey(keyInput, urlInput) {
     throw new Error("Invalid ingest URL — must be an rtmp(s):// address");
   }
   // Pasted full ingest URL into the server field (…/app/<key>): split the
-  // trailing key-looking segment off, but only when it can't be part of the
-  // app path — i.e. no separate key was supplied or it matches the key.
+  // trailing key-looking segment off. A separately supplied key always
+  // wins — a mismatched tail is a stale embedded key, and keeping it would
+  // produce …/app/<old>/<new>, which the ingest server rejects.
   const m = /^(rtmps:\/\/\S+)\/([^\s/]{8,256})$/.exec(url);
   if (m) {
     const tail = normalizeStreamKey(m[2]);
-    if (tail && (!key || tail === key)) {
+    if (tail) {
       const head = normalizeIngestUrl(m[1], "");
       // Only split when the head still carries an app path (…/app/<key>) —
       // a bare rtmps://host/<segment> is ambiguous and left alone.
@@ -164,6 +169,17 @@ export function removeStreamKey() {
   // Keep the (non-secret) server URL so re-adding a key doesn't lose it.
   const url = storedServerUrl();
   writeStore({ version: 1, youTube: url ? { url } : null });
+  return credentialStatus();
+}
+
+/**
+ * Wipe ALL stream credentials — key AND server URL. Called once at app
+ * startup: stream keys are treated as session-only secrets and must be
+ * re-entered on every launch.
+ */
+export function clearStreamCredentials() {
+  memoryKey = null;
+  writeStore({ version: 1, youTube: null });
   return credentialStatus();
 }
 
