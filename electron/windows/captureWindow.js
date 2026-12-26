@@ -2,6 +2,7 @@ import { BrowserWindow } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadRenderer } from "../config/renderer.js";
+import { hardenAppWindow } from "./hardening.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,6 +14,7 @@ function streamWindowWebPreferences() {
     preload: path.join(__dirname, "../preload/preload.cjs"),
     contextIsolation: true,
     nodeIntegration: false,
+    sandbox: true,
     // capturePage + the stage must stay realtime even when the window is
     // unfocused or occluded.
     backgroundThrottling: false,
@@ -42,6 +44,7 @@ async function loadOffscreenRenderer(window, windowtype) {
   wc.on("paint", (_e, _dirty, image) => latestFrames.set(wc, image));
   await loadRenderer(window, windowtype);
   wc.startPainting();
+  hardenAppWindow(window);
 }
 
 /**
@@ -132,6 +135,7 @@ export async function createStreamLiveWindow() {
     backgroundColor: "#000000",
     webPreferences: streamWindowWebPreferences(),
   });
+  hardenAppWindow(window);
   await loadRenderer(window, "stream");
   return window;
 }

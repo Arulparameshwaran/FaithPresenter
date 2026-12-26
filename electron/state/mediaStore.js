@@ -447,6 +447,7 @@ export class MediaStore {
       streamSource: "own", // "own" | "local"
       windows: { preview: false, localLive: false, streamLive: false },
       mediaBase: "",
+      mediaToken: "",
     };
     this.listeners = new Set();
   }
@@ -1112,8 +1113,8 @@ export class MediaStore {
     this.emit();
   }
 
-  setMediaBase(base) {
-    this.state = { ...this.state, mediaBase: base };
+  setMediaBase(base, token = "") {
+    this.state = { ...this.state, mediaBase: base, mediaToken: token };
     this.emit();
   }
 

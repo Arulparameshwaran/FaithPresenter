@@ -2,6 +2,7 @@ import {BrowserWindow} from "electron";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import {loadRenderer} from "../config/renderer.js";
+import {hardenAppWindow} from "./hardening.js";
 
 
 const __filename=fileURLToPath(import.meta.url);
@@ -21,8 +22,10 @@ export async function createControlWindow(){
             preload:path.join(__dirname,"../preload/preload.cjs"),
             contextIsolation:true,
             nodeIntegration:false,
+            sandbox:true,
         },
     });
+    hardenAppWindow(window);
     await loadRenderer(window,"control");
    
     return window;

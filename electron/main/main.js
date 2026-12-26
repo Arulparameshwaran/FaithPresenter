@@ -9,7 +9,8 @@ import {
   createPreviewWindow,
   createLiveWindow,
 } from "../windows/mediaWindow.js";
-import { openSongSearch, closeSongSearch } from "../windows/searchWindow.js";
+import { openSongSearch, closeSongSearch, isSearchWebContents } from "../windows/searchWindow.js";
+import { isAppRendererUrl } from "../config/renderer.js";
 import { PresenterStore } from "../state/presenterStore.js";
 import { MediaStore, serializeLayers, MEDIA_COMPS } from "../state/mediaStore.js";
 import { MediaServer } from "../services/mediaServer.js";
@@ -349,6 +350,90 @@ function recordingCapture() {
   };
 }
 
+// ---------- IPC sender / payload validation ----------
+//
+// Every privileged channel below is wrapped by appHandle/appOn, which first
+// verifies the message came from the TOP frame of one of this app's own
+// renderer windows (our Vite dev server in dev, dist/index.html in prod).
+// The song-search window loads arbitrary https sites — it fails this check
+// and can only reach the dedicated search:importLyrics channel, which is
+// guarded separately against that window's webContents.
+
+function isTrustedAppSender(e) {
+  const wc = e?.sender;
+  if (!wc || wc.isDestroyed()) return false;
+  const frame = e.senderFrame;
+  // Only the main frame may drive IPC — a subframe (iframe) inside our
+  // renderer must not inherit the bridge.
+  if (!frame || frame !== wc.mainFrame) return false;
+  return isAppRendererUrl(wc.getURL() || frame.url || "");
+}
+
+function assertAppSender(e) {
+  if (!isTrustedAppSender(e)) {
+    throw new Error("IPC call rejected: untrusted sender");
+  }
+}
+
+const appHandle = (channel, fn) =>
+  ipcMain.handle(channel, (e, ...args) => {
+    assertAppSender(e);
+    return fn(e, ...args);
+  });
+
+const appOn = (channel, fn) =>
+  ipcMain.on(channel, (e, ...args) => {
+    if (!isTrustedAppSender(e)) return;
+    try {
+      fn(e, ...args);
+    } catch (err) {
+      // A rejected payload must never crash the main process.
+      console.error(`IPC handler "${channel}" rejected input:`, err?.message || err);
+    }
+  });
+
+const isPlainObject = (v) =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Reject oversized/invalid JSON payloads before they reach the stores. */
+function jsonSize(v) {
+  try {
+    return JSON.stringify(v)?.length ?? Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+
+function assertPayload(v, maxBytes = 1024 * 1024, what = "payload") {
+  if (!isPlainObject(v) && !Array.isArray(v)) {
+    throw new Error(`Invalid ${what}: expected an object`);
+  }
+  if (jsonSize(v) > maxBytes) {
+    throw new Error(`Invalid ${what}: too large`);
+  }
+}
+
+function assertOptionalPayload(v, maxBytes, what) {
+  if (v == null) return;
+  assertPayload(v, maxBytes, what);
+}
+
+/** http(s) URL with sane length — the only schemes openExternal accepts. */
+function isHttpUrl(url) {
+  if (typeof url !== "string" || url.length > 2048) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const MEDIA_COMP_NAMES = new Set(MEDIA_COMPS);
+function assertComp(comp) {
+  if (!MEDIA_COMP_NAMES.has(comp)) throw new Error("Unknown media composition");
+}
+
 function registerIpc() {
   store.onChange((state) => {
     broadcast(state);
@@ -372,19 +457,38 @@ function registerIpc() {
   });
   syncTextWatchers();
 
-  ipcMain.handle("presenter:getState", () => store.getState());
-  ipcMain.on("presenter:showVerse", (_e, verse) => store.setSlide(verse));
-  ipcMain.on("presenter:showText", (_e, slide) => store.setSlide(slide));
-  ipcMain.on("presenter:clear", () => store.clear());
-  ipcMain.on("presenter:setMode", (_e, mode) => store.setMode(mode));
-  ipcMain.on("presenter:setSettings", (_e, patch) => store.setSettings(patch));
-  ipcMain.on("presenter:setBrowse", (_e, ctx) => store.setBrowse(ctx));
+  appHandle("presenter:getState", () => store.getState());
+  appOn("presenter:showVerse", (_e, verse) => {
+    assertPayload(verse, 512 * 1024, "verse");
+    store.setSlide(verse);
+  });
+  appOn("presenter:showText", (_e, slide) => {
+    assertPayload(slide, 512 * 1024, "slide");
+    store.setSlide(slide);
+  });
+  appOn("presenter:clear", () => store.clear());
+  appOn("presenter:setMode", (_e, mode) => {
+    if (typeof mode !== "string" || mode.length > 32) return;
+    store.setMode(mode);
+  });
+  appOn("presenter:setSettings", (_e, patch) => {
+    assertOptionalPayload(patch, 256 * 1024, "settings patch");
+    store.setSettings(patch);
+  });
+  appOn("presenter:setBrowse", (_e, ctx) => {
+    assertOptionalPayload(ctx, 64 * 1024, "browse context");
+    store.setBrowse(ctx);
+  });
 
   // Display-settings presets (named snapshots of store.state.settings)
-  ipcMain.handle("presenter:listPresets", () => readJson(presetsPath) || []);
-  ipcMain.handle("presenter:savePreset", (_e, { name, settings, media }) => {
+  appHandle("presenter:listPresets", () => readJson(presetsPath) || []);
+  appHandle("presenter:savePreset", (_e, { name, settings, media } = {}) => {
+    if (jsonSize({ name, settings, media }) > 8 * 1024 * 1024) {
+      throw new Error("Preset is too large");
+    }
+    mediaServer?.registerPathsIn(media);
     const list = readJson(presetsPath) || [];
-    const entry = { name: String(name || "Preset"), settings, media, savedAt: Date.now() };
+    const entry = { name: String(name || "Preset").slice(0, 200), settings, media, savedAt: Date.now() };
     const i = list.findIndex((p) => p.name === entry.name);
     if (i >= 0) list[i] = entry;
     else list.push(entry);
@@ -395,7 +499,7 @@ function registerIpc() {
     }
     return list;
   });
-  ipcMain.handle("presenter:deletePreset", (_e, name) => {
+  appHandle("presenter:deletePreset", (_e, name) => {
     const list = (readJson(presetsPath) || []).filter((p) => p.name !== name);
     try {
       writeFileSync(presetsPath, JSON.stringify(list));
@@ -404,70 +508,137 @@ function registerIpc() {
     }
     return list;
   });
-  ipcMain.on("presenter:next", () => store.emit()); // placeholder for lyrics queue
-  ipcMain.on("presenter:prev", () => store.emit());
+  appOn("presenter:next", () => store.emit()); // placeholder for lyrics queue
+  appOn("presenter:prev", () => store.emit());
 
-  ipcMain.handle("bible:getChapter", async (_e, { translationId, abbreviation, book, chapter }) => {
+  appHandle("bible:getChapter", async (_e, { translationId, abbreviation, book, chapter } = {}) => {
+    if (
+      typeof abbreviation !== "string" || abbreviation.length > 32 ||
+      typeof book !== "string" || !/^[A-Za-z0-9]{1,10}$/.test(book) ||
+      !Number.isInteger(chapter) || chapter < 1 || chapter > 200
+    ) {
+      throw new Error("Invalid chapter request");
+    }
+    const bookId = book.toUpperCase();
     const bibleId = await resolveBibleId(abbreviation);
-    const verses = await getChapterVerses(bibleId, book, chapter);
-    return { translationId, book, chapter, verses };
+    const verses = await getChapterVerses(bibleId, bookId, chapter);
+    return { translationId: String(translationId || "").slice(0, 64), book: bookId, chapter, verses };
   });
 
   // User-imported local bible versions (stored in userData/bibles/)
-  ipcMain.handle("bible:customVersions", () => listCustomBibles());
-  ipcMain.handle("bible:import", (_e, payload) => importBible(payload));
-  ipcMain.handle("bible:localIndex", (_e, { dir }) => readLocalIndex(dir));
-  ipcMain.handle("bible:localChapter", (_e, { dir, book }) => readLocalBook(dir, book));
+  appHandle("bible:customVersions", () => listCustomBibles());
+  appHandle("bible:import", (_e, payload) => {
+    assertPayload(payload, 25 * 1024 * 1024, "bible import");
+    return importBible(payload);
+  });
+  appHandle("bible:localIndex", (_e, { dir }) => readLocalIndex(dir));
+  appHandle("bible:localChapter", (_e, { dir, book }) => readLocalBook(dir, book));
 
   // User song library (songs.json in userData)
-  ipcMain.handle("songs:list", () => listSongs());
-  ipcMain.handle("songs:save", (_e, song) => saveSong(song));
-  ipcMain.handle("songs:delete", (_e, id) => deleteSong(id));
+  appHandle("songs:list", () => listSongs());
+  appHandle("songs:save", (_e, song) => {
+    assertPayload(song, 1024 * 1024, "song");
+    return saveSong(song);
+  });
+  appHandle("songs:delete", (_e, id) => deleteSong(id));
 
   // ---- Media / stage presenter ----
-  ipcMain.handle("media:getState", () => mediaStore.getState());
-  ipcMain.handle("media:addLayer", (_e, comp, type, init) =>
-    mediaStore.addLayer(comp, type, init));
-  ipcMain.handle("media:addEmptyLayer", (_e, comp, name, index) =>
-    mediaStore.addEmptyLayer(comp, name, index));
-  ipcMain.on("media:updateLayer", (_e, comp, id, patch) =>
-    mediaStore.updateLayer(comp, id, patch));
-  ipcMain.on("media:removeLayer", (_e, comp, id) => mediaStore.removeLayer(comp, id));
-  ipcMain.handle("media:duplicateLayer", (_e, comp, id) => mediaStore.duplicateLayer(comp, id));
-  ipcMain.on("media:moveLayer", (_e, comp, id, dir) => mediaStore.moveLayer(comp, id, dir));
-  ipcMain.handle("media:addShot", (_e, comp, layerId, init) =>
-    mediaStore.addShot(comp, layerId, init));
-  ipcMain.handle("media:duplicateShot", (_e, comp, layerId, shotId) =>
-    mediaStore.duplicateShot(comp, layerId, shotId));
-  ipcMain.on("media:removeShot", (_e, comp, layerId, shotId) =>
-    mediaStore.removeShot(comp, layerId, shotId));
-  ipcMain.on("media:moveShot", (_e, comp, srcLayerId, shotId, dstLayerId, toIndex) =>
-    mediaStore.moveShot(comp, srcLayerId, shotId, dstLayerId, toIndex));
-  ipcMain.on("media:selectShot", (_e, comp, layerId, shotId) =>
-    mediaStore.selectShot(comp, layerId, shotId));
-  ipcMain.on("media:updateShot", (_e, comp, layerId, shotId, patch) =>
-    mediaStore.updateShot(comp, layerId, shotId, patch));
-  ipcMain.on("media:take", (_e, comp) => mediaStore.take(comp));
-  ipcMain.on("media:clearLive", (_e, comp) => mediaStore.clearLive(comp));
-  ipcMain.on("media:setProgramActive", (_e, program, active) =>
-    mediaStore.setProgramActive(program, active));
-  ipcMain.on("media:setDisplayProgram", (_e, program) =>
-    mediaStore.setDisplayProgram(program));
-  ipcMain.on("media:setLiveTarget", (_e, comp) =>
-    mediaStore.setLiveTarget(comp));
-  ipcMain.on("media:setOutputEnabled", (_e, comp, enabled) =>
-    mediaStore.setOutputEnabled(comp, enabled));
-  ipcMain.on("media:setStreamSource", (_e, source) =>
-    mediaStore.setStreamSource(source));
-  ipcMain.handle("media:restoreCompositions", (_e, payload) =>
-    mediaStore.restoreCompositions(payload));
-  ipcMain.on("media:setTransition", (_e, patch) => mediaStore.setTransition(patch));
+  appHandle("media:getState", () => mediaStore.getState());
+  appHandle("media:addLayer", (_e, comp, type, init) => {
+    assertComp(comp);
+    mediaServer?.registerPathsIn(init);
+    return mediaStore.addLayer(comp, type, init);
+  });
+  appHandle("media:addEmptyLayer", (_e, comp, name, index) => {
+    assertComp(comp);
+    return mediaStore.addEmptyLayer(comp, name, index);
+  });
+  appOn("media:updateLayer", (_e, comp, id, patch) => {
+    if (!MEDIA_COMP_NAMES.has(comp)) return;
+    mediaServer?.registerPathsIn(patch);
+    mediaStore.updateLayer(comp, id, patch);
+  });
+  appOn("media:removeLayer", (_e, comp, id) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.removeLayer(comp, id);
+  });
+  appHandle("media:duplicateLayer", (_e, comp, id) => {
+    assertComp(comp);
+    return mediaStore.duplicateLayer(comp, id);
+  });
+  appOn("media:moveLayer", (_e, comp, id, dir) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.moveLayer(comp, id, dir);
+  });
+  appHandle("media:addShot", (_e, comp, layerId, init) => {
+    assertComp(comp);
+    mediaServer?.registerPathsIn(init);
+    return mediaStore.addShot(comp, layerId, init);
+  });
+  appHandle("media:duplicateShot", (_e, comp, layerId, shotId) => {
+    assertComp(comp);
+    return mediaStore.duplicateShot(comp, layerId, shotId);
+  });
+  appOn("media:removeShot", (_e, comp, layerId, shotId) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.removeShot(comp, layerId, shotId);
+  });
+  appOn("media:moveShot", (_e, comp, srcLayerId, shotId, dstLayerId, toIndex) => {
+    if (MEDIA_COMP_NAMES.has(comp)) {
+      mediaStore.moveShot(comp, srcLayerId, shotId, dstLayerId, toIndex);
+    }
+  });
+  appOn("media:selectShot", (_e, comp, layerId, shotId) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.selectShot(comp, layerId, shotId);
+  });
+  appOn("media:updateShot", (_e, comp, layerId, shotId, patch) => {
+    if (!MEDIA_COMP_NAMES.has(comp)) return;
+    mediaServer?.registerPathsIn(patch);
+    mediaStore.updateShot(comp, layerId, shotId, patch);
+  });
+  appOn("media:take", (_e, comp) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.take(comp);
+  });
+  appOn("media:clearLive", (_e, comp) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.clearLive(comp);
+  });
+  appOn("media:setProgramActive", (_e, program, active) => {
+    // Legacy boolean form targets localLive (kept for contract compat).
+    if (typeof program === "boolean" || program === "localLive" || program === "streamLive") {
+      mediaStore.setProgramActive(program, active);
+    }
+  });
+  appOn("media:setDisplayProgram", (_e, program) => {
+    if (program === "localLive" || program === "streamLive" || program === "selected") {
+      mediaStore.setDisplayProgram(program);
+    }
+  });
+  appOn("media:setLiveTarget", (_e, comp) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.setLiveTarget(comp);
+  });
+  appOn("media:setOutputEnabled", (_e, comp, enabled) => {
+    if (MEDIA_COMP_NAMES.has(comp)) mediaStore.setOutputEnabled(comp, enabled);
+  });
+  appOn("media:setStreamSource", (_e, source) => {
+    if (source === "own" || source === "local") mediaStore.setStreamSource(source);
+  });
+  appHandle("media:restoreCompositions", (_e, payload) => {
+    assertPayload(payload, 8 * 1024 * 1024, "compositions");
+    mediaServer?.registerPathsIn(payload);
+    return mediaStore.restoreCompositions(payload);
+  });
+  appOn("media:setTransition", (_e, patch) => {
+    assertOptionalPayload(patch, 64 * 1024, "transition");
+    mediaStore.setTransition(patch);
+  });
   // High-frequency clock reports from the control window's media engine
-  ipcMain.on("media:timeBatch", (_e, updates) => mediaStore.applyTimeUpdates(updates));
+  appOn("media:timeBatch", (_e, updates) => {
+    if (Array.isArray(updates) && updates.length <= 20000) {
+      mediaStore.applyTimeUpdates(updates);
+    }
+  });
   // Beat/tempo reports from the control window's beat detectors — rebroadcast
   // to every window (including the sender, whose preview/live monitors also
   // render beat-synced shots).
-  ipcMain.on("media:beats", (_e, payload) => {
+  appOn("media:beats", (_e, payload) => {
+    if (jsonSize(payload) > 256 * 1024) return;
     for (const win of [controlWindow, mediaWindow, previewWindow, liveWindow, localLiveCaptureWindow, streamCaptureWindow, streamLiveWindow, ...displayWindows]) {
       if (win && !win.isDestroyed()) {
         win.webContents.send("media:beats", payload);
@@ -476,50 +647,70 @@ function registerIpc() {
   });
 
   // App-level window controls for the menu bar
-  ipcMain.on("app:quit", () => app.quit());
-  ipcMain.on("app:reload", (e) => {
+  appOn("app:quit", () => app.quit());
+  appOn("app:reload", (e) => {
     const w = BrowserWindow.fromWebContents(e.sender);
     w?.webContents.reload();
   });
-  ipcMain.on("app:minimize", (e) => {
+  appOn("app:minimize", (e) => {
     BrowserWindow.fromWebContents(e.sender)?.minimize();
   });
-  ipcMain.on("app:toggleFullscreen", (e) => {
+  appOn("app:toggleFullscreen", (e) => {
     const w = BrowserWindow.fromWebContents(e.sender);
     if (w) w.setFullScreen(!w.isFullScreen());
   });
-  ipcMain.handle("app:toggleAlwaysOnTop", (e) => {
+  appHandle("app:toggleAlwaysOnTop", (e) => {
     const w = BrowserWindow.fromWebContents(e.sender);
     if (!w) return false;
     const next = !w.isAlwaysOnTop();
     w.setAlwaysOnTop(next);
     return next;
   });
-  ipcMain.handle("app:isAlwaysOnTop", (e) =>
+  appHandle("app:isAlwaysOnTop", (e) =>
     BrowserWindow.fromWebContents(e.sender)?.isAlwaysOnTop() ?? false
   );
-  ipcMain.handle("app:getVersion", () => app.getVersion());
-  ipcMain.handle("app:openExternal", (_e, url) => {
-    if (typeof url === "string" && /^https?:\/\//i.test(url)) {
+  appHandle("app:getVersion", () => app.getVersion());
+  appHandle("app:openExternal", (_e, url) => {
+    // http(s) only — file:, javascript:, data: and every other scheme is
+    // rejected before it can reach the OS handler.
+    if (isHttpUrl(url)) {
       shell.openExternal(url).catch(() => {});
     }
   });
-  ipcMain.handle("app:openSongSearch", (_e, url) => openSongSearch(url));
+  appHandle("app:openSongSearch", (_e, url) => {
+    if (isHttpUrl(url)) openSongSearch(url);
+  });
   // Lyrics text sent from the in-app search popup's "Send lyrics" button —
   // forwarded to the control window, which prefills the new-song form.
-  ipcMain.on("search:importLyrics", (_e, text) => {
-    if (typeof text === "string" && text.trim() && controlWindow && !controlWindow.isDestroyed()) {
+  // This is the ONLY channel the external search window may reach: the
+  // sender must be that window's own webContents (external pages fail the
+  // app-renderer check, and every other channel drops them silently).
+  ipcMain.on("search:importLyrics", (e, text) => {
+    if (!isSearchWebContents(e.sender)) return;
+    if (typeof text !== "string") return;
+    if (text.trim() && controlWindow && !controlWindow.isDestroyed()) {
       controlWindow.webContents.send("songs:importLyrics", text.slice(0, 50000));
     }
     // Done with the popup — close it to free the renderer process.
     closeSongSearch();
   });
 
-  ipcMain.handle("media:pickFile", (e, kind) =>
-    pickMediaFile(kind, BrowserWindow.fromWebContents(e.sender)));
-  ipcMain.handle("media:pickText", (e) =>
-    pickTextFile(BrowserWindow.fromWebContents(e.sender)));
-  ipcMain.handle("media:pptSlides", (_e, filePath) => pptSlideCount(filePath));
+  appHandle("media:pickFile", async (e, kind) => {
+    const file = await pickMediaFile(kind, BrowserWindow.fromWebContents(e.sender));
+    if (file?.path) mediaServer?.registerPath(file.path);
+    return file;
+  });
+  appHandle("media:pickText", async (e) => {
+    const file = await pickTextFile(BrowserWindow.fromWebContents(e.sender));
+    if (file?.path) mediaServer?.registerPath(file.path);
+    return file;
+  });
+  appHandle("media:pptSlides", (_e, filePath) => {
+    // Slide counting reads the whole file — restrict it to files that were
+    // actually picked/approved for media serving.
+    if (!mediaServer?.isAllowed(filePath)) return 0;
+    return pptSlideCount(filePath);
+  });
 
   // ---- YouTube Live streaming ----
   // Status is safe for every window (no secrets). Control operations are
@@ -532,24 +723,27 @@ function registerIpc() {
   const guardStream = (e) => {
     if (!streamSenderOk(e)) throw new Error("Streaming controls are only available from the editor window");
   };
-  ipcMain.handle("stream:getStatus", () => streamService.getStatus());
-  ipcMain.handle("stream:saveKey", (e, payload) => {
+  appHandle("stream:getStatus", () => streamService.getStatus());
+  appHandle("stream:saveKey", (e, payload) => {
     guardStream(e);
+    assertPayload(payload ?? {}, 16 * 1024, "stream credentials");
     return saveStreamKey(payload?.key, payload?.url);
   });
-  ipcMain.handle("stream:removeKey", (e) => {
+  appHandle("stream:removeKey", (e) => {
     guardStream(e);
     return removeStreamKey();
   });
-  ipcMain.handle("stream:saveSettings", (e, patch) => {
+  appHandle("stream:saveSettings", (e, patch) => {
     guardStream(e);
+    assertOptionalPayload(patch, 64 * 1024, "stream settings");
     return streamService.saveSettings(patch);
   });
-  ipcMain.handle("stream:start", (e, settings) => {
+  appHandle("stream:start", (e, settings) => {
     guardStream(e);
+    assertOptionalPayload(settings, 64 * 1024, "stream settings");
     return streamService.start(settings);
   });
-  ipcMain.handle("stream:stop", (e) => {
+  appHandle("stream:stop", (e) => {
     guardStream(e);
     return streamService.stop();
   });
@@ -557,7 +751,7 @@ function registerIpc() {
   // window's audio-bus tap, forwarded to ffmpeg's audio stdin pipe. Same
   // sender guard as other stream controls; the service drops chunks when
   // ffmpeg falls behind (bounded latency over unbounded queueing).
-  ipcMain.on("stream:audio", (e, pcm) => {
+  appOn("stream:audio", (e, pcm) => {
     if (!streamSenderOk(e)) return;
     streamService.writeAudio(pcm);
   });
@@ -571,31 +765,32 @@ function registerIpc() {
   const guardRecording = (e) => {
     if (!recordingSenderOk(e)) throw new Error("Recording controls are only available from the editor window");
   };
-  ipcMain.handle("recording:getSources", (e) => {
+  appHandle("recording:getSources", (e) => {
     guardRecording(e);
     return recordingService.getSources();
   });
-  ipcMain.handle("recording:chooseFolder", (e) => {
+  appHandle("recording:chooseFolder", (e) => {
     guardRecording(e);
     return recordingService.chooseFolder(BrowserWindow.fromWebContents(e.sender));
   });
-  ipcMain.handle("recording:start", (e, settings) => {
+  appHandle("recording:start", (e, settings) => {
     guardRecording(e);
+    assertOptionalPayload(settings, 64 * 1024, "recording settings");
     return recordingService.start(settings);
   });
-  ipcMain.handle("recording:pause", (e) => {
+  appHandle("recording:pause", (e) => {
     guardRecording(e);
     return recordingService.pause();
   });
-  ipcMain.handle("recording:resume", (e) => {
+  appHandle("recording:resume", (e) => {
     guardRecording(e);
     return recordingService.resume();
   });
-  ipcMain.handle("recording:stop", (e) => {
+  appHandle("recording:stop", (e) => {
     guardRecording(e);
     return recordingService.stop();
   });
-  ipcMain.handle("recording:openFolder", (e, filePath) => {
+  appHandle("recording:openFolder", (e, filePath) => {
     guardRecording(e);
     const target = typeof filePath === "string"
       ? recordingService.getStatus().history.find((entry) => entry.filePath === filePath)?.filePath
@@ -604,11 +799,11 @@ function registerIpc() {
     else return shell.openPath(recordingService.getStatus().folder);
     return true;
   });
-  ipcMain.on("recording:audio", (e, pcm) => {
+  appOn("recording:audio", (e, pcm) => {
     if (recordingSenderOk(e)) recordingService.writeAudio(pcm);
   });
 
-  ipcMain.on("media:openPreview", () => {
+  appOn("media:openPreview", () => {
     if (previewWindow && !previewWindow.isDestroyed()) {
       previewWindow.focus();
       return;
@@ -622,11 +817,11 @@ function registerIpc() {
       });
     });
   });
-  ipcMain.on("media:closePreview", () => {
+  appOn("media:closePreview", () => {
     if (previewWindow && !previewWindow.isDestroyed()) previewWindow.close();
     else mediaStore.setWindowFlag("preview", false);
   });
-  ipcMain.on("media:openLive", () => {
+  appOn("media:openLive", () => {
     if (liveWindow && !liveWindow.isDestroyed()) {
       liveWindow.focus();
       return;
@@ -645,11 +840,11 @@ function registerIpc() {
       });
     });
   });
-  ipcMain.on("media:closeLive", () => {
+  appOn("media:closeLive", () => {
     if (liveWindow && !liveWindow.isDestroyed()) liveWindow.close();
     else mediaStore.setWindowFlag("localLive", false);
   });
-  ipcMain.on("media:openStreamLive", () => {
+  appOn("media:openStreamLive", () => {
     if (streamLiveWindow && !streamLiveWindow.isDestroyed()) {
       streamLiveWindow.focus();
       return;
@@ -682,15 +877,15 @@ function registerIpc() {
       });
     });
   });
-  ipcMain.on("media:closeStreamLive", () => {
+  appOn("media:closeStreamLive", () => {
     if (streamLiveWindow && !streamLiveWindow.isDestroyed()) streamLiveWindow.close();
     else mediaStore.setWindowFlag("streamLive", false);
   });
-  ipcMain.on("media:focus", () => {
+  appOn("media:focus", () => {
     if (mediaWindow && !mediaWindow.isDestroyed()) mediaWindow.focus();
     else createMediaControlWindow().then((win) => { mediaWindow = win; });
   });
-  ipcMain.on("media:fullscreenLive", () => {
+  appOn("media:fullscreenLive", () => {
     if (liveWindow && !liveWindow.isDestroyed()) {
       liveWindow.setFullScreen(!liveWindow.isFullScreen());
     }
@@ -698,11 +893,35 @@ function registerIpc() {
 }
 
 app.whenReady().then(async () => {
-  // Allow camera/mic capture for camera & microphone layers
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
-    callback(true);
+  // Explicit permission policy — deny everything except camera/mic capture,
+  // which the media layers (camera shots, mic/audio shots, device pickers)
+  // genuinely need via getUserMedia. Only our own app-renderer windows may
+  // be granted anything; the song-search window and any other webContents
+  // are refused outright.
+  const isAppWebContents = (wc) => {
+    if (!wc || wc.isDestroyed()) return false;
+    return isAppRendererUrl(wc.getURL());
+  };
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    if (!isAppWebContents(wc)) {
+      callback(false);
+      return;
+    }
+    if (permission !== "media") {
+      callback(false);
+      return;
+    }
+    // "media" covers camera (video) and microphone (audio); refuse any
+    // other media kinds (e.g. protected content) just in case.
+    const types = details?.mediaTypes || [];
+    const allowed = types.length === 0 || types.every((t) => t === "audio" || t === "video");
+    callback(allowed);
   });
-  session.defaultSession.setPermissionCheckHandler(() => true);
+  session.defaultSession.setPermissionCheckHandler((wc, permission, _origin, details) => {
+    if (!isAppWebContents(wc) || permission !== "media") return false;
+    const types = details?.mediaTypes || [];
+    return types.length === 0 || types.every((t) => t === "audio" || t === "video");
+  });
 
   mediaServer = new MediaServer();
   await mediaServer.start();
@@ -712,7 +931,7 @@ app.whenReady().then(async () => {
   presetsPath = path.join(app.getPath("userData"), "display-presets.json");
   store = new PresenterStore(readJson(settingsPath));
   mediaStore = new MediaStore(readJson(mediaSettingsPath));
-  mediaStore.setMediaBase(mediaServer.base);
+  mediaStore.setMediaBase(mediaServer.base, mediaServer.token);
   // Stream keys/URLs are session-only — wipe any stored credentials so a
   // key can never silently persist across launches.
   clearStreamCredentials();

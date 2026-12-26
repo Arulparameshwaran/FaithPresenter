@@ -9,6 +9,10 @@ Electron + React + Vite worship/bible presentation app.
 
 Note: if `ELECTRON_RUN_AS_NODE=1` is set in the environment (e.g. launched
 from another Electron app), unset it before running `electron .`.
+On Linux distros that block unprivileged user namespaces (Ubuntu 23.10+,
+`kernel.apparmor_restrict_unprivileged_userns=1`), Electron's
+`chrome-sandbox` must be root-owned mode 4755 once per install:
+`sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox`
 
 ## Architecture
 - `electron/state/presenterStore.js` — bible slides; broadcast as `presenter:state`

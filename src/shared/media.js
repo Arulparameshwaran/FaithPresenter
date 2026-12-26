@@ -11,7 +11,7 @@ export function useMediaState() {
   useEffect(() => {
     if (!window.mediaApi) return;
     const apply = (s) => {
-      setMediaBase(s?.mediaBase);
+      setMediaBase(s?.mediaBase, s?.mediaToken);
       setState(s);
     };
     let unsubscribe;
@@ -28,14 +28,17 @@ export function mediaApi() {
 }
 
 let mediaBase = "";
-export function setMediaBase(base) {
+let mediaToken = "";
+export function setMediaBase(base, token = "") {
   mediaBase = base || "";
+  mediaToken = token || "";
 }
 
 /** Absolute URL for a media file path served by the main-process server. */
 export function mediaUrl(path) {
   if (!path) return "";
-  return `${mediaBase}/media?path=${encodeURIComponent(path)}`;
+  const token = mediaToken ? `&token=${encodeURIComponent(mediaToken)}` : "";
+  return `${mediaBase}/media?path=${encodeURIComponent(path)}${token}`;
 }
 
 /** Layers that actually render something on the stage. */
