@@ -180,7 +180,7 @@ export default function RecordingPopover({ onClose }) {
             {available.ffmpeg?.checking
               ? "Checking FFmpeg…"
               : available.ffmpeg?.available
-                ? `FFmpeg ready${available.ffmpeg.qsvDetected ? " · QSV detected (software fallback enabled)" : " · software encoder"}.`
+                ? `FFmpeg ready${available.ffmpeg.encoder && available.ffmpeg.encoder !== "libx264" ? ` · ${available.ffmpeg.encoder} (software fallback enabled)` : " · software encoder"}.`
                 : available.ffmpeg?.error || "FFmpeg is unavailable."}
           </p>
           {settings.source === "display" && !available.displays.length && (

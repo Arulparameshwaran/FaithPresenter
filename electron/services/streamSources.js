@@ -1,3 +1,5 @@
+import { hwEncoderArgs } from "./encoders.js";
+
 /**
  * Stream source definitions + FFmpeg argument builders for the YouTube Live
  * service. Pure module — no Electron imports — so it can be exercised in
@@ -26,6 +28,9 @@ export const AUDIO_BITRATES = [64, 96, 128, 160, 192, 256, 320]; // kbps
 export const ENCODERS = [
   { id: "libx264", label: "Software (x264)" },
   { id: "h264_qsv", label: "Intel Quick Sync (QSV)" },
+  { id: "h264_videotoolbox", label: "Apple VideoToolbox" },
+  { id: "h264_nvenc", label: "NVIDIA NVENC" },
+  { id: "h264_amf", label: "AMD AMF" },
 ];
 
 export const DEFAULT_STREAM_SETTINGS = {
@@ -229,8 +234,8 @@ export function encoderOutputArgs(cfg, url) {
   const vb = `${cfg.videoBitrate}k`;
   const buf = `${cfg.videoBitrate * 2}k`;
   const gop = String(cfg.fps * 2);
-  const video =
-    cfg.encoder === "h264_qsv"
+  const hw = hwEncoderArgs(cfg.encoder, { bitrateKbps: cfg.videoBitrate, fps: cfg.fps });
+  const video = hw || (cfg.encoder === "h264_qsv"
       ? [
           "-c:v", "h264_qsv",
           "-preset", "veryfast",
@@ -254,7 +259,7 @@ export function encoderOutputArgs(cfg, url) {
           "-keyint_min", String(cfg.fps),
           "-pix_fmt", "yuv420p",
           "-profile:v", "high",
-        ];
+        ]);
   return [
     ...video,
     "-vf", `scale=${cfg.width}:${cfg.height}:force_original_aspect_ratio=decrease,pad=${cfg.width}:${cfg.height}:(ow-iw)/2:(oh-ih)/2`,

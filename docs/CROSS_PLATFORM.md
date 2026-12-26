@@ -6,8 +6,8 @@ Linux x64 — one codebase, platform specifics behind `electron/platform/`.
 Execution order (per plan):
 1. Platform abstraction — **done**
 2. Filesystem and media compatibility — **done (code); device testing pending**
-3. Multi-monitor compatibility
-4. Audio/video compatibility (camera, mic, recording, streaming)
+3. Multi-monitor compatibility — **audit done; device testing pending**
+4. Audio/video compatibility — **encoder autodetect done; device testing pending**
 5. Production packaging (electron-builder: NSIS, DMG, AppImage, DEB)
 
 ## Compatibility assessment (audit of `electron/` + `src/`)
@@ -76,11 +76,43 @@ Execution order (per plan):
   insensitive FS edge cases, macOS TCC-protected folders (Desktop/
   Documents may prompt or deny).
 
+### Step 3 — Multi-monitor compatibility (audit done)
+- `syncDisplayWindows()` already handles the cross-platform cases:
+  `display-added`/`display-removed`/`display-metrics-changed` (debounced
+  250 ms) recreate/destroy/refit fullscreen windows; stale `display.id`
+  entries are pruned; bounds changes re-fit windows. State is broadcast,
+  so recreated windows recover presentation content automatically.
+- Electron `screen` API abstracts Windows/macOS/Linux display enumeration,
+  DPI scaling and coordinates — no adapter needed (per plan: avoid
+  abstractions Electron already provides).
+- Not verifiable on Linux: Windows display-id churn on reconnect,
+  macOS lid-close/external-display hotplug, mixed-DPI arrangements.
+
+### Step 4 — Audio/video compatibility (encoder autodetect done)
+- `ffmpeg.js` `findFfmpeg()` now also probes `-encoders` and returns the
+  encoder name list; both StreamService and RecordingService consume it
+  (RecordingService's duplicated discovery code was removed).
+- New `electron/services/encoders.js`: encoder whitelist, per-platform
+  hardware preference (macOS → VideoToolbox; Windows → NVENC/QSV/AMF;
+  Linux → QSV/NVENC/AMF), `hwEncoderArgs()` fragments, `pickHardwareEncoder()`.
+- `streamSources.js` ENCODERS whitelist extended (VideoToolbox, NVENC,
+  AMF); `encoderOutputArgs` uses `hwEncoderArgs` for the new encoders.
+  StreamService rejects a selected encoder missing from the ffmpeg build.
+- `recordingConfig.js` `recordingOutputArgs` supports the new encoders;
+  RecordingService auto-picks the best detected hardware encoder and the
+  early-failure fallback to libx264 now applies to ANY hardware encoder
+  (was QSV-only).
+- Stream settings UI disables encoder options absent from the detected
+  ffmpeg build; RecordingPopover shows the chosen encoder.
+- Camera/mic: renderers use standard `getUserMedia`/`enumerateDevices`;
+  main's permission handler already grants only audio/video "media" to
+  app windows and refuses everything for the search window. No
+  `desktopCapturer`/screen-capture use — recordings capture our own
+  windows, so macOS Screen Recording permission is NOT required; Camera
+  + Microphone TCC strings are a packaging-step requirement.
+- NOT done: VAAPI (needs per-distro `-vaapi_device` plumbing — follow-up).
+
 ## Remaining work (honest list)
-- Step 3: display hot-plug on Win/mac, fullscreen quirks, `display.id`
-  stability assumptions.
-- Step 4: camera/mic device enumeration on each OS, encoder autodetect
-  (VideoToolbox/NVENC/AMF/QSV/VAAPI), macOS permission flow.
 - Step 5: electron-builder config for win/nsis, mac/dmg+pkg (arm64+x64),
   linux AppImage+deb; icons (.ico/.icns); `APP_PACKAGED` fix;
   Info.plist permission strings; signing/notarization via env/CI secrets.

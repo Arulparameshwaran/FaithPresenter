@@ -67,6 +67,14 @@ for (const [quality, resolution] of [["low", "854:480"], ["high", "1920:1080"]])
   assert(args[args.indexOf("-vf") + 1].includes(`scale=${resolution}`));
 }
 
+// Hardware encoders produce their own -c:v fragment (autodetected per OS).
+for (const enc of ["h264_qsv", "h264_videotoolbox", "h264_nvenc", "h264_amf"]) {
+  const args = recordingOutputArgs(videoSettings, "/r.mkv", enc);
+  assert.equal(args[args.indexOf("-c:v") + 1], enc, `${enc} encoder args`);
+}
+const swArgs = recordingOutputArgs(videoSettings, "/r.mkv");
+assert.equal(swArgs[swArgs.indexOf("-c:v") + 1], "libx264");
+
 const timing = { activeElapsedMs: 0, activeSegmentStartedAt: 1000 };
 assert.equal(activeElapsedMs(timing, "recording", 4000), 3000);
 finishActiveSegment(timing, 4000);

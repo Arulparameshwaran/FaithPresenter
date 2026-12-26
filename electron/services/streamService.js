@@ -124,8 +124,13 @@ export class StreamService {
     this.ffmpeg = { checking: true };
     findFfmpeg().then((found) => {
       this.ffmpeg = found
-        ? { available: true, path: found.path, version: found.version }
-        : { available: false, error: "ffmpeg executable not found on PATH" };
+        ? {
+            available: true,
+            path: found.path,
+            version: found.version,
+            encoders: found.encoders || [],
+          }
+        : { available: false, error: "ffmpeg executable not found on PATH", encoders: [] };
       this.emit(true);
     });
   }
@@ -191,6 +196,13 @@ export class StreamService {
     if (!this.ffmpeg.available) {
       throw new Error(
         `FFmpeg not found${this.ffmpeg.error ? ` (${this.ffmpeg.error})` : ""} — install ffmpeg and restart`
+      );
+    }
+    // Hardware encoders must exist in this ffmpeg build — presence in the
+    // UI whitelist does not imply the binary was compiled with them.
+    if (cfg.encoder !== "libx264" && !(this.ffmpeg.encoders || []).includes(cfg.encoder)) {
+      throw new Error(
+        `Encoder "${cfg.encoder}" is not available in this FFmpeg build — choose Software (x264) or another detected encoder`
       );
     }
     this.settings = cfg;

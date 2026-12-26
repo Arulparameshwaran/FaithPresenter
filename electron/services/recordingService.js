@@ -1,7 +1,5 @@
 import { spawn } from "node:child_process";
 import {
-  accessSync,
-  constants,
   existsSync,
   mkdirSync,
   openSync,
@@ -15,7 +13,9 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { app, dialog } from "electron";
-import { ffmpegCandidates, supportsProcessPause, defaultRecordingFolder } from "../platform/index.js";
+import { findFfmpeg } from "./ffmpeg.js";
+import { isHardwareEncoder, pickHardwareEncoder } from "./encoders.js";
+import { supportsProcessPause, defaultRecordingFolder } from "../platform/index.js";
 import {
   DEFAULT_RECORDING_SETTINGS,
   RECORDING_SOURCES,
@@ -29,7 +29,6 @@ import { activeElapsedMs, finishActiveSegment } from "./recordingTiming.js";
 const MIN_FREE_BYTES = 100 * 1024 * 1024;
 const MAX_AUDIO_CHUNK_BYTES = 256 * 1024;
 const KILL_GRACE_MS = 4000;
-const PROBE_TIMEOUT_MS = 5000;
 // The program audio input is `-re`-paced raw PCM on pipe:3 — if the
 // renderer tap stops (or never starts mid-recording), ffmpeg's read
 // blocks and the whole encode stalls. Keep the pipe fed with digital
@@ -41,58 +40,6 @@ const AUDIO_STDIN_CAP_BYTES = 1024 * 1024;
 
 function appDataFile(name) {
   return path.join(app.getPath("userData"), name);
-}
-
-function findExecutable(candidate) {
-  try {
-    accessSync(candidate, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function probeProcess(executable, args, timeout = PROBE_TIMEOUT_MS) {
-  return new Promise((resolve) => {
-    let child;
-    let output = "";
-    let settled = false;
-    let timer;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (child && !child.killed) child.kill();
-      resolve(value);
-    };
-    try {
-      child = spawn(executable, args, { stdio: ["ignore", "pipe", "ignore"] });
-    } catch {
-      finish("");
-      return;
-    }
-    timer = setTimeout(() => finish(""), timeout);
-    child.on("error", () => finish(""));
-    child.stdout?.on("data", (chunk) => {
-      output += chunk.toString();
-      if (output.length > 2_000_000) finish(output);
-    });
-    child.on("close", () => finish(output));
-  });
-}
-
-async function discoverFfmpeg() {
-  // Same candidate list as StreamService (platform-aware: .exe on Windows,
-  // /opt/homebrew on Apple Silicon, etc.) plus an encoder probe.
-  for (const candidate of ffmpegCandidates()) {
-    if (!findExecutable(candidate)) continue;
-    const version = await probeProcess(candidate, ["-hide_banner", "-version"]);
-    const match = /ffmpeg version (\S+)/.exec(version);
-    if (!match) continue;
-    const encoders = await probeProcess(candidate, ["-hide_banner", "-encoders"]);
-    return { path: candidate, version: match[1], qsvDetected: /h264_qsv/.test(encoders) };
-  }
-  return null;
 }
 
 function timestampName(date = new Date()) {
@@ -146,7 +93,7 @@ export class RecordingService {
     this.state = "offline";
     this.proc = null;
     this.encoder = null;
-    this.ffmpeg = { checking: true, available: false, qsvDetected: false };
+    this.ffmpeg = { checking: true, available: false, qsvDetected: false, encoders: [] };
     this.lastError = "";
     this.recording = null;
     this.framePumpTimer = null;
@@ -163,10 +110,18 @@ export class RecordingService {
     this.statusTimer = null;
     this.history = this.loadHistory();
     this.settings = { ...DEFAULT_RECORDING_SETTINGS };
-    discoverFfmpeg().then((found) => {
+    findFfmpeg().then((found) => {
+      const encoders = found?.encoders || [];
       this.ffmpeg = found
-        ? { available: true, path: found.path, version: found.version, qsvDetected: found.qsvDetected }
-        : { available: false, qsvDetected: false, error: "FFmpeg executable not found on PATH" };
+        ? {
+            available: true,
+            path: found.path,
+            version: found.version,
+            encoders,
+            qsvDetected: encoders.includes("h264_qsv"),
+            encoder: pickHardwareEncoder(encoders) || "libx264",
+          }
+        : { available: false, qsvDetected: false, encoders: [], error: "FFmpeg executable not found on PATH" };
       this.emit();
     });
   }
@@ -292,7 +247,7 @@ export class RecordingService {
     this.audioDropped = 0;
     this.stopPromise = null;
     this.captureUnavailableSince = 0;
-    this.encoder = settings.mode === "audioVideo" && this.ffmpeg.qsvDetected ? "h264_qsv" : "libx264";
+    this.encoder = settings.mode === "audioVideo" ? this.ffmpeg.encoder || "libx264" : "libx264";
     this.recording = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       settings,
@@ -563,7 +518,7 @@ export class RecordingService {
     this.audioKeepalive = null;
     if (
       code !== 0 &&
-      this.encoder === "h264_qsv" &&
+      isHardwareEncoder(this.encoder) &&
       this.recording &&
       !this.recording.fallbackUsed &&
       this.state === "recording" &&

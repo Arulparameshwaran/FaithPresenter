@@ -316,9 +316,16 @@ export default function StreamSection() {
             disabled={active}
             onChange={(e) => saveSettings({ encoder: e.target.value })}
           >
-            {ENCODERS.map((e) => (
-              <option key={e.id} value={e.id}>{e.label}</option>
-            ))}
+            {ENCODERS.map((e) => {
+              // encoders[] comes from `ffmpeg -encoders` — a build without
+              // the hardware encoder can't use it even though it's listed.
+              const detected = ffmpeg.checking || !Array.isArray(ffmpeg.encoders) || ffmpeg.encoders.includes(e.id);
+              return (
+                <option key={e.id} value={e.id} disabled={!detected}>
+                  {e.label}{detected ? "" : " (not in this FFmpeg build)"}
+                </option>
+              );
+            })}
           </select>
         </label>
         <div className={styles.hint}>

@@ -1,3 +1,5 @@
+import { hwEncoderArgs } from "./encoders.js";
+
 export const RECORDING_SOURCES = ["display", "localLive", "streamLive"];
 export const RECORDING_MODES = ["audioVideo", "audioOnly"];
 export const VIDEO_CONTAINERS = ["mkv", "mp4"];
@@ -85,15 +87,18 @@ export function recordingOutputArgs(settings, outputPath, encoder = "libx264") {
     args.push("-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", `${settings.audioBitrate}k`, "-f", "mp3");
   } else {
     const quality = VIDEO_QUALITIES[settings.quality];
+    const vb = `${quality.videoBitrate}k`;
+    const video =
+      encoder === "h264_qsv"
+        ? ["-c:v", "h264_qsv", "-preset", "veryfast", "-b:v", vb, "-pix_fmt", "nv12"]
+        : hwEncoderArgs(encoder, { bitrateKbps: quality.videoBitrate, fps: quality.fps }) ||
+          ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-b:v", vb, "-pix_fmt", "yuv420p"];
     args.push(
       "-map", "0:v:0",
       "-map", "1:a:0",
       "-vf",
       `scale=${quality.width}:${quality.height}:force_original_aspect_ratio=decrease,pad=${quality.width}:${quality.height}:(ow-iw)/2:(oh-ih)/2`,
-      "-c:v", encoder,
-      ...(encoder === "h264_qsv"
-        ? ["-preset", "veryfast", "-b:v", `${quality.videoBitrate}k`, "-pix_fmt", "nv12"]
-        : ["-preset", "veryfast", "-tune", "zerolatency", "-b:v", `${quality.videoBitrate}k`, "-pix_fmt", "yuv420p"]),
+      ...video,
       "-r", String(quality.fps),
       "-c:a", "aac",
       "-b:a", `${settings.audioBitrate}k`,
