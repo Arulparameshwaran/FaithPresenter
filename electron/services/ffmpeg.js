@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
-import path from "node:path";
+import { ffmpegCandidates } from "../platform/index.js";
 
 /**
  * Shared FFmpeg executable discovery — used by StreamService (RTMPS
@@ -45,12 +45,7 @@ async function probeFfmpeg(candidate) {
 }
 
 export async function findFfmpeg() {
-  const candidates = [];
-  if (process.env.FFMPEG_PATH) candidates.push(process.env.FFMPEG_PATH);
-  candidates.push("/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg");
-  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-    if (dir) candidates.push(path.join(dir, "ffmpeg"));
-  }
+  const candidates = ffmpegCandidates();
   const seen = new Set();
   for (const c of candidates) {
     if (seen.has(c) || !executable(c)) continue;

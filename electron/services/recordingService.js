@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { app, dialog } from "electron";
+import { ffmpegCandidates, supportsProcessPause, defaultRecordingFolder } from "../platform/index.js";
 import {
   DEFAULT_RECORDING_SETTINGS,
   RECORDING_SOURCES,
@@ -81,12 +82,9 @@ function probeProcess(executable, args, timeout = PROBE_TIMEOUT_MS) {
 }
 
 async function discoverFfmpeg() {
-  const candidates = [
-    process.env.FFMPEG_PATH,
-    ...(process.platform === "win32" ? [] : ["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/homebrew/bin/ffmpeg"]),
-    ...(process.env.PATH || "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg")),
-  ].filter(Boolean);
-  for (const candidate of new Set(candidates)) {
+  // Same candidate list as StreamService (platform-aware: .exe on Windows,
+  // /opt/homebrew on Apple Silicon, etc.) plus an encoder probe.
+  for (const candidate of ffmpegCandidates()) {
     if (!findExecutable(candidate)) continue;
     const version = await probeProcess(candidate, ["-hide_banner", "-version"]);
     const match = /ffmpeg version (\S+)/.exec(version);
@@ -144,7 +142,7 @@ export class RecordingService {
   constructor({ onStatus, capture, defaultFolder }) {
     this.onStatus = onStatus || (() => {});
     this.capture = capture;
-    this.folder = defaultFolder || app.getPath("videos");
+    this.folder = defaultFolder || defaultRecordingFolder(app);
     this.state = "offline";
     this.proc = null;
     this.encoder = null;
@@ -212,7 +210,7 @@ export class RecordingService {
       mode: current?.settings.mode || null,
       audioAvailable: current?.audioAvailable ?? null,
       audioScope: current?.audioScope || null,
-      canPause: process.platform !== "win32" && ["recording", "paused"].includes(this.state),
+      canPause: supportsProcessPause && ["recording", "paused"].includes(this.state),
       history: this.history.map(safeHistoryEntry),
     };
   }
@@ -497,7 +495,7 @@ export class RecordingService {
   }
 
   pause() {
-    if (process.platform === "win32") throw new Error("Pausing FFmpeg recordings is not supported on Windows");
+    if (!supportsProcessPause) throw new Error("Pausing FFmpeg recordings is not supported on this platform");
     if (this.state !== "recording" || !this.proc) throw new Error("No active recording to pause");
     if (!this.proc.kill("SIGSTOP")) throw new Error("Could not pause the recording process");
     finishActiveSegment(this.recording);
@@ -509,7 +507,7 @@ export class RecordingService {
   }
 
   resume() {
-    if (process.platform === "win32") throw new Error("Pausing FFmpeg recordings is not supported on Windows");
+    if (!supportsProcessPause) throw new Error("Pausing FFmpeg recordings is not supported on this platform");
     if (this.state !== "paused" || !this.proc) throw new Error("No paused recording to resume");
     if (!this.proc.kill("SIGCONT")) throw new Error("Could not resume the recording process");
     this.state = "recording";
@@ -523,7 +521,7 @@ export class RecordingService {
   async stop() {
     if (this.state === "offline" || (this.state === "error" && !this.proc)) return this.getStatus();
     if (this.state === "stopping") return this.stopPromise || this.getStatus();
-    if (this.state === "paused" && process.platform !== "win32") this.proc?.kill("SIGCONT");
+    if (this.state === "paused" && supportsProcessPause) this.proc?.kill("SIGCONT");
     finishActiveSegment(this.recording);
     this.stopStatusTimer();
     this.state = "stopping";

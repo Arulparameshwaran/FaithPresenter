@@ -15,6 +15,10 @@ On Linux distros that block unprivileged user namespaces (Ubuntu 23.10+,
 `sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 4755 node_modules/electron/dist/chrome-sandbox`
 
 ## Architecture
+- `electron/platform/index.js` — cross-platform adapter (Phase 2): OS/arch
+  detection, FFmpeg binary candidates (`ffmpegCandidates`, `ffmpegExe`),
+  `supportsProcessPause`, `defaultRecordingFolder`. Services must use this
+  instead of scattering `process.platform` checks.
 - `electron/state/presenterStore.js` — bible slides; broadcast as `presenter:state`
 - `electron/state/mediaStore.js` — media/stage compositions (`preview`,
   `streamPreview`, `localLive`, `streamLive`); broadcast as `media:state`.

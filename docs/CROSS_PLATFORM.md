@@ -1,0 +1,75 @@
+# Cross-Platform Compatibility — Phase 2 Tracker
+
+Branch: `OS/Compatablity`. Goal: Windows 10/11 x64, macOS (arm64 + x64),
+Linux x64 — one codebase, platform specifics behind `electron/platform/`.
+
+Execution order (per plan):
+1. Platform abstraction — **in progress**
+2. Filesystem and media compatibility
+3. Multi-monitor compatibility
+4. Audio/video compatibility (camera, mic, recording, streaming)
+5. Production packaging (electron-builder: NSIS, DMG, AppImage, DEB)
+
+## Compatibility assessment (audit of `electron/` + `src/`)
+
+### Already cross-platform / Electron-handled (no adapter needed)
+- All user-data paths use `app.getPath()` (userData, videos) — correct per OS.
+- `path.join`/`resolve` everywhere; no hardcoded POSIX paths outside FFmpeg
+  discovery (now fixed via `electron/platform/index.js`).
+- `safeStorage` credential encryption — OS keychain-backed on all three.
+- `screen` display APIs, `BrowserWindow`, `dialog`, `session` permission
+  handlers — cross-platform.
+- Media server binds `127.0.0.1`, ephemeral port, token auth — fine on all OSes.
+- Renderer (`src/`) has zero `process.platform`/Node usage — clean.
+- IPC sender validation, navigation hardening, CSP — platform-agnostic.
+
+### Linux/macOS-specific issues found
+| Area | Finding | Status |
+|---|---|---|
+| FFmpeg discovery | `ffmpeg.js` probed POSIX paths only and never tried `ffmpeg.exe` on Windows; `recordingService` had a duplicated, divergent copy | Fixed — both now use `platform.ffmpegCandidates()` |
+| Process pause | `recordingService` pause/resume used `SIGSTOP`/`SIGCONT` — guarded by `process.platform === "win32"` inline checks | Now via `platform.supportsProcessPause` |
+| App icon | `BrowserWindow.icon` uses `assets/logo.png`; Windows prefers `.ico` | Pending (packaging step) |
+| Packaged-mode detection | `config/renderer.js` + `mediaServer.js` key off `APP_PACKAGED` env var, which nothing sets in a packaged build | Pending — must use `app.isPackaged` or set env in builder config |
+| macOS permissions | No `NSCameraUsageDescription`/`NSMicrophoneUsageDescription` in any Info.plist (none exists yet — no packaging config) | Pending packaging step |
+| Hardware encoders | Only `h264_qsv` offered; no VideoToolbox (macOS), NVENC, AMF detection | Pending step 4 |
+| `offscreen` capture windows | Should work on all OSes (Chromium feature); needs real-device verification on Win/mac | Pending verification |
+| Statfs | `statfsSync` used for free-space check — supported on Linux/macOS/Windows via libuv | Verify on Windows |
+| `process.loadEnvFile` | Node ≥20.12 — fine on Electron 42 | OK |
+| File watchers | `fs.watch` on textFile links — works on all OSes; Windows can emit rename storms | Verify |
+
+### Windows-specific gaps
+- No `electron-builder` config at all → no NSIS/portable builds.
+- FFmpeg must be bundled or documented (winget install) — decide in step 5.
+- `chrome-sandbox` note in AGENTS.md is Linux-only; Windows uses no sandbox helper.
+- `shell.showItemInFolder` works on Windows.
+
+### macOS-specific gaps
+- No `.icns` icon, no `extendInfo`/entitlements, no notarization config.
+- `safeStorage` on macOS uses Keychain — works, but first-run may prompt.
+- Camera/mic/screen-recording permission strings required or the app crashes on access.
+- `window-all-closed` already keeps app alive on darwin — good.
+
+## Step log
+
+### Step 1 — Platform abstraction (done)
+- Added `electron/platform/index.js`: `platform`, `arch`, `isWindows`,
+  `isMac`, `isLinux`, `platformInfo()`, `ffmpegExe`, `ffmpegSystemDirs`,
+  `ffmpegCandidates()`, `supportsProcessPause`, `defaultRecordingFolder()`.
+- `services/ffmpeg.js` + `services/recordingService.js` now share
+  `ffmpegCandidates()` (fixes Windows `ffmpeg.exe` resolution; macOS probes
+  both Homebrew prefixes).
+- `recordingService` pause/resume gated on `supportsProcessPause`.
+- New test: `scripts/test-platform.mjs` (`npm run test:platform`).
+
+## Remaining work (honest list)
+- Step 2: audit `mediaUrl()` encoding, Unicode/Tamil filenames, recording
+  folder edge cases.
+- Step 3: display hot-plug on Win/mac, fullscreen quirks, `display.id`
+  stability assumptions.
+- Step 4: camera/mic device enumeration on each OS, encoder autodetect
+  (VideoToolbox/NVENC/AMF/QSV/VAAPI), macOS permission flow.
+- Step 5: electron-builder config for win/nsis, mac/dmg+pkg (arm64+x64),
+  linux AppImage+deb; icons (.ico/.icns); `APP_PACKAGED` fix;
+  Info.plist permission strings; signing/notarization via env/CI secrets.
+- CI: add GitHub Actions matrix (windows-latest, macos-latest,
+  ubuntu-latest) once packaging config exists.

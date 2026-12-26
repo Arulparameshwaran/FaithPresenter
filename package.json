@@ -15,6 +15,7 @@
     "test:recording": "node scripts/test-recording-config.mjs",
     "test:stream": "node scripts/test-stream-config.mjs",
     "test:security": "node scripts/test-media-server.mjs",
+    "test:platform": "node scripts/test-platform.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
