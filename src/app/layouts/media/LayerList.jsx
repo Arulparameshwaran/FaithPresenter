@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { mediaUrl, COMP_LABELS } from "../../../shared/media";
+import { mediaUrl, mediaApi, COMP_LABELS } from "../../../shared/media";
 import { outlineShadow } from "../mediaout/textUtils";
 import { AUDIO_TYPES } from "./shotConsts";
 import styles from "./MediaLayout.module.css";
@@ -24,6 +24,36 @@ const SHOT_GROUPS = [
     ["crowd", "Crowd (clap)"],
   ]],
 ];
+// OS file drops onto a layer: extension → shot type (mirrors the filters
+// in electron/services/mediaFiles.js, plus .pptx/.pptm decks).
+const DROP_EXT_TYPES = {};
+for (const [type, exts] of Object.entries({
+  image: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"],
+  video: ["mp4", "m4v", "webm", "mov", "mkv", "avi"],
+  audio: ["mp3", "wav", "ogg", "m4a", "aac", "flac", "opus"],
+  ppt: ["pptx", "pptm"],
+})) {
+  for (const ext of exts) DROP_EXT_TYPES[ext] = type;
+}
+const shotTypeForPath = (p) =>
+  DROP_EXT_TYPES[(p.split(".").pop() || "").toLowerCase()] || null;
+const isFileDrag = (e) => !!e.dataTransfer?.types?.includes("Files");
+// Resolve dropped File objects to absolute paths + shot types. Unsupported
+// extensions are skipped silently.
+const droppedMediaFiles = (e) => {
+  const api = mediaApi();
+  if (!api?.pathForFile) return [];
+  const out = [];
+  for (const f of e.dataTransfer?.files || []) {
+    const p = api.pathForFile(f);
+    const type = p ? shotTypeForPath(p) : null;
+    if (p && type) {
+      out.push({ path: p, name: f.name || p.split(/[\\/]/).pop(), type });
+    }
+  }
+  return out;
+};
+
 const SHOT_TYPE_NAMES = {
   image: "Image",
   video: "Video",
@@ -380,6 +410,7 @@ function LayerBand({
   onDuplicateShot,
   onRemoveShot,
   onMoveShot,
+  onDropFiles,
   onRemoveLayer,
   onDuplicateLayer,
   onMoveLayer,
@@ -390,6 +421,7 @@ function LayerBand({
   const [pickerPos, setPickerPos] = useState(null); // { left, bottom } viewport coords
   const [dragId, setDragId] = useState(null); // shot id being dragged
   const [dropHint, setDropHint] = useState(null); // { id, side } | { append: true }
+  const [fileOver, setFileOver] = useState(false); // OS file drag over the band
   const shots = layer.shots || [];
   // One effective visibility state: either legacy `visible:false` or the
   // Clear-Live `previewOff` flag takes the layer off screen. The single
@@ -422,25 +454,52 @@ function LayerBand({
   };
 
   // Drop on a chip: left half inserts before it, right half after it.
+  // Handles both internal shot moves and OS file drops.
   const shotDrop = (e, s) => {
     e.preventDefault();
     e.stopPropagation();
     const raw = e.dataTransfer.getData("application/x-fp-shot");
     setDropHint(null);
-    if (!raw) return;
-    try {
-      const d = JSON.parse(raw);
-      const i = shots.findIndex((x) => x.id === s.id);
-      const r = e.currentTarget.getBoundingClientRect();
-      const before = e.clientX < r.left + r.width / 2;
-      onMoveShot?.(d.layerId, d.shotId, layer.id, i + (before ? 0 : 1));
-    } catch {
-      /* malformed drag payload */
+    const i = shots.findIndex((x) => x.id === s.id);
+    const r = e.currentTarget.getBoundingClientRect();
+    const before = e.clientX < r.left + r.width / 2;
+    if (raw) {
+      try {
+        const d = JSON.parse(raw);
+        onMoveShot?.(d.layerId, d.shotId, layer.id, i + (before ? 0 : 1));
+      } catch {
+        /* malformed drag payload */
+      }
+      return;
     }
+    if (locked || !isFileDrag(e)) return;
+    const files = droppedMediaFiles(e);
+    if (files.length) onDropFiles?.(layer.id, files, i + (before ? 0 : 1));
   };
 
   return (
-    <div className={`${styles.band} ${hidden ? styles.bandOff : ""} ${locked ? styles.bandLocked : ""}`}>
+    <div
+      className={`${styles.band} ${hidden ? styles.bandOff : ""} ${locked ? styles.bandLocked : ""} ${fileOver ? styles.bandFileOver : ""}`}
+      onDragOver={(e) => {
+        // OS file drops land here when they miss the shots row (e.g. the
+        // layer label) — append them as new shots. Internal shot drags are
+        // handled deeper and never reach this handler as "Files".
+        if (locked || !isFileDrag(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setFileOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setFileOver(false);
+      }}
+      onDrop={(e) => {
+        if (locked || !isFileDrag(e)) return;
+        e.preventDefault();
+        setFileOver(false);
+        const files = droppedMediaFiles(e);
+        if (files.length) onDropFiles?.(layer.id, files, null);
+      }}
+    >
       <div className={styles.bandMain}>
         <div
           className={styles.bandMeta}
@@ -494,8 +553,8 @@ function LayerBand({
           className={`${styles.bandShots} ${dropHint?.append ? styles.bandShotsDrop : ""}`}
           onDragOver={(e) => {
             e.preventDefault();
-            e.dataTransfer.dropEffect = "move";
-            setDropHint({ append: true });
+            e.dataTransfer.dropEffect = isFileDrag(e) ? "copy" : "move";
+            if (!locked) setDropHint({ append: true });
           }}
           onDragLeave={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setDropHint(null);
@@ -527,7 +586,7 @@ function LayerBand({
                 onDragEnd={shotDragEnd}
                 onDragOver={(e) => {
                   e.preventDefault();
-                  e.dataTransfer.dropEffect = "move";
+                  e.dataTransfer.dropEffect = isFileDrag(e) ? "copy" : "move";
                   const r = e.currentTarget.getBoundingClientRect();
                   setDropHint({
                     id: s.id,
@@ -541,7 +600,7 @@ function LayerBand({
                 }}
                 onDrop={(e) => shotDrop(e, s)}
                 onClick={() => onSelectShot(layer.id, s.id)}
-                title={`${s.name || "Shot"} — ${shotSnippet(s)} (drag to reorder)`}
+                title={`${s.name || "Shot"} — ${shotSnippet(s)} (drag to reorder · drop files to insert here)`}
               >
                 <div className={styles.shotChipPrev}>
                   <ShotThumb shot={s} layer={layer} />
@@ -575,7 +634,7 @@ function LayerBand({
           <div className={styles.addShotWrap}>
             <button
               className={styles.addShotBtn}
-              title={locked ? "Layer is locked" : "Add shot to this layer"}
+              title={locked ? "Layer is locked" : "Add shot to this layer — or drop media files anywhere on the layer"}
               disabled={locked}
               onClick={(e) => {
                 if (pickerOpen) {
@@ -672,6 +731,7 @@ export default function LayerList({
   onDuplicateShot,
   onRemoveShot,
   onMoveShot,
+  onDropFiles,
   onRemoveLayer,
   onDuplicateLayer,
   onMoveLayer,
@@ -711,6 +771,15 @@ export default function LayerList({
       ref={deckRef}
       className={styles.deck}
       style={deckH != null ? { height: deckH } : undefined}
+      // Swallow OS file drops that land outside a layer band (empty deck,
+      // "+ Add layer", gaps) so Chromium can't navigate/download them.
+      // Band-level handlers run first and still create the shots.
+      onDragOver={(e) => {
+        if (isFileDrag(e)) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (isFileDrag(e)) e.preventDefault();
+      }}
     >
       <div
         className={styles.deckResize}
@@ -752,6 +821,7 @@ export default function LayerList({
             onDuplicateShot={onDuplicateShot}
             onRemoveShot={onRemoveShot}
             onMoveShot={onMoveShot}
+            onDropFiles={onDropFiles}
             onRemoveLayer={onRemoveLayer}
             onDuplicateLayer={onDuplicateLayer}
             onMoveLayer={onMoveLayer}

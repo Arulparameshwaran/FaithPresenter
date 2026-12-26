@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("electron", {});
 
@@ -91,6 +91,8 @@ contextBridge.exposeInMainWorld("mediaApi", {
     return () => ipcRenderer.removeListener("media:beats", listener);
   },
   pickFile: (kind) => ipcRenderer.invoke("media:pickFile", kind),
+  // Absolute filesystem path for a dropped File (File.path was removed).
+  pathForFile: (file) => (webUtils ? webUtils.getPathForFile(file) : ""),
   pickText: () => ipcRenderer.invoke("media:pickText"),
   pptSlides: (filePath) => ipcRenderer.invoke("media:pptSlides", filePath),
   openPreview: () => ipcRenderer.send("media:openPreview"),

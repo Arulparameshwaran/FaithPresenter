@@ -540,6 +540,10 @@
     background:var(--color-accent-faint);
     border-radius:var(--radius-sm);
 }
+.bandFileOver{
+    outline:2px dashed var(--color-accent);
+    outline-offset:-2px;
+}
 .shotChipPrev{
     position:relative;
     height:72px;

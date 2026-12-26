@@ -276,6 +276,33 @@ export default function MediaLayout({ embedded = false }) {
     setSelShot({ layerId, shotId });
   };
 
+  // OS file drops onto a layer band: each supported file becomes a shot
+  // (type resolved from its extension — image/video/audio/ppt). index
+  // inserts the shots at that position in the layer's shot list; null
+  // appends. The last added shot stays active, like the + Shot picker.
+  const dropFilesToLayer = async (layerId, files, index = null) => {
+    if (!api || !Array.isArray(files) || files.length === 0) return;
+    let lastId = null;
+    let insertAt = index;
+    for (const f of files) {
+      const shotId = await api.addShot(editing, layerId, {
+        type: f.type,
+        name: (f.name || "").replace(/\.[^.]+$/, ""),
+        media: { path: f.path, name: f.name, kind: f.type },
+      });
+      if (!shotId) continue;
+      if (insertAt != null) {
+        api.moveShot(editing, layerId, shotId, layerId, insertAt);
+        insertAt += 1;
+      }
+      lastId = shotId;
+    }
+    if (lastId) {
+      setSelShot({ layerId, shotId: lastId });
+      setPaneTab("props");
+    }
+  };
+
   // Songs → stage: sections become text shots in PREVIEW, so Take advances
   // through the lyrics like any other deck. linesPerShot === 0 keeps one
   // shot per section; a positive value splits EACH section independently
@@ -859,6 +886,7 @@ export default function MediaLayout({ embedded = false }) {
             s && s.shotId === shotId ? { ...s, layerId: dstLayerId } : s
           );
         }}
+        onDropFiles={dropFilesToLayer}
         onRemoveLayer={(id) => {
           api?.removeLayer(editing, id);
           if (selShot?.layerId === id) setSelShot(null);
