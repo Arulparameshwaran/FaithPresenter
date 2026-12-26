@@ -30,6 +30,21 @@ export function isSearchWebContents(wc) {
   return !!searchWindow && !searchWindow.isDestroyed() && wc === searchWindow.webContents;
 }
 
+/**
+ * loadURL that tolerates ERR_ABORTED: search engines routinely abort a
+ * document load mid-flight (e.g. google.com/goto redirect stubs), which
+ * rejects the loadURL promise even though the window is perfectly usable.
+ * Real failures still propagate.
+ */
+async function loadSearchUrl(win, url) {
+  try {
+    await win.loadURL(url);
+  } catch (err) {
+    if (err?.code === "ERR_ABORTED" || err?.errno === -3) return;
+    throw err;
+  }
+}
+
 function isHttpUrl(url) {
   try {
     const u = new URL(url);
@@ -55,7 +70,7 @@ export async function openSongSearch(url) {
   ensureSearchSession();
 
   if (searchWindow && !searchWindow.isDestroyed()) {
-    await searchWindow.loadURL(url);
+    await loadSearchUrl(searchWindow, url);
     searchWindow.focus();
     return;
   }
@@ -88,7 +103,7 @@ export async function openSongSearch(url) {
   searchWindow.on("closed", () => {
     searchWindow = null;
   });
-  await searchWindow.loadURL(url);
+  await loadSearchUrl(searchWindow, url);
   searchWindow.focus();
 }
 

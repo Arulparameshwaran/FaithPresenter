@@ -815,7 +815,7 @@ function registerIpc() {
         previewWindow = null;
         mediaStore.setWindowFlag("preview", false);
       });
-    });
+    }).catch((err) => console.error("Preview window failed:", err?.message || err));
   });
   appOn("media:closePreview", () => {
     if (previewWindow && !previewWindow.isDestroyed()) previewWindow.close();
@@ -838,7 +838,7 @@ function registerIpc() {
           ensureLocalLiveCaptureTarget().catch((err) => console.error("Local Live recording target failed:", err));
         }
       });
-    });
+    }).catch((err) => console.error("Live window failed:", err?.message || err));
   });
   appOn("media:closeLive", () => {
     if (liveWindow && !liveWindow.isDestroyed()) liveWindow.close();
@@ -875,7 +875,7 @@ function registerIpc() {
           ensureStreamCaptureTarget().catch(() => {});
         }
       });
-    });
+    }).catch((err) => console.error("Stream Live window failed:", err?.message || err));
   });
   appOn("media:closeStreamLive", () => {
     if (streamLiveWindow && !streamLiveWindow.isDestroyed()) streamLiveWindow.close();
@@ -883,7 +883,8 @@ function registerIpc() {
   });
   appOn("media:focus", () => {
     if (mediaWindow && !mediaWindow.isDestroyed()) mediaWindow.focus();
-    else createMediaControlWindow().then((win) => { mediaWindow = win; });
+    else createMediaControlWindow().then((win) => { mediaWindow = win; })
+      .catch((err) => console.error("Media window failed:", err?.message || err));
   });
   appOn("media:fullscreenLive", () => {
     if (liveWindow && !liveWindow.isDestroyed()) {
