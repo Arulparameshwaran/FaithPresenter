@@ -26,6 +26,7 @@ export const FPS_OPTIONS = [24, 25, 30, 50, 60];
 export const VIDEO_BITRATES = [1500, 2000, 2500, 3000, 4000, 5000, 6000, 8000, 10000]; // kbps
 export const AUDIO_BITRATES = [64, 96, 128, 160, 192, 256, 320]; // kbps
 export const ENCODERS = [
+  { id: "auto", label: "Auto (best available)" },
   { id: "libx264", label: "Software (x264)" },
   { id: "h264_qsv", label: "Intel Quick Sync (QSV)" },
   { id: "h264_videotoolbox", label: "Apple VideoToolbox" },
@@ -40,7 +41,7 @@ export const DEFAULT_STREAM_SETTINGS = {
   fps: 30,
   videoBitrate: 3000,
   audioBitrate: 128,
-  encoder: "libx264",
+  encoder: "auto",
 };
 
 function pickInt(value, allowed, fallback, name) {
@@ -82,7 +83,9 @@ export function sanitizeStreamSettings(raw = {}) {
     raw.audioBitrate, AUDIO_BITRATES, DEFAULT_STREAM_SETTINGS.audioBitrate, "audio bitrate"
   );
   const encoder = raw.encoder == null ? DEFAULT_STREAM_SETTINGS.encoder : String(raw.encoder);
-  if (!ENCODERS.some((e) => e.id === encoder)) {
+  // "auto" is a request, not a codec — StreamService resolves it to a
+  // concrete encoder (probe-verified hardware or libx264) before spawn.
+  if (encoder !== "auto" && !ENCODERS.some((e) => e.id === encoder)) {
     throw new Error(`Invalid encoder: ${encoder}`);
   }
 
@@ -152,7 +155,9 @@ export function testcardInputArgs(cfg) {
  * Returns { args, stdin:"frames", audio:true, close() }.
  */
 export async function createProgramSource(cfg, capture) {
-  await capture.ensure();
+  // The capture target may be sized to the stream resolution so frames
+  // arrive at native size instead of being upscaled from 720p.
+  await capture.ensure?.(cfg);
   const pump = startFramePump(cfg, capture);
   return {
     args: [
@@ -182,33 +187,92 @@ export async function createProgramSource(cfg, capture) {
     stdin: "frames",
     audio: true,
     close: pump.stop,
+    stats: pump.stats, // live counters — read by StreamService for status
   };
 }
 
+/**
+ * Frame pump metrics. `reused` counts slots where the paint serial was
+ * unchanged and the previous JPEG was resent — static slides cost zero
+ * encode CPU while keeping the output frame cadence (and wallclock
+ * timestamps) identical. `encodeMs` accumulates NativeImage→JPEG time so
+ * diagnostics can show real per-frame cost.
+ */
 function startFramePump(cfg, capture) {
   const period = 1000 / cfg.fps;
+  const stats = {
+    slots: 0,
+    captured: 0,   // frames that went through resize+JPEG encode
+    reused: 0,     // unchanged frames — previous JPEG resent
+    skipped: 0,    // slots dropped because a capture was still in flight
+    noFrame: 0,    // capture returned nothing in time
+    encodeMs: 0,
+    lastFrameBytes: 0,
+  };
   let stopped = false;
   let busy = false;
   let timer = null;
+  // Dedup state: identical paint serial ⇒ identical pixels ⇒ identical
+  // JPEG. `lastWc` guards against a recreated capture window restarting
+  // its serial at 1 and colliding with a stale JPEG from the old window.
+  let lastWc = null;
+  let lastSerial = null;
+  let lastJpeg = null;
+
+  function emit(jpeg) {
+    // write() === false only means "kernel buffer full, drain later" — the
+    // bytes are still queued. Real drops happen inside the service's
+    // bounded-queue cap, which it counts itself.
+    capture.write(jpeg);
+  }
 
   async function tick() {
     if (stopped) return;
     timer = setTimeout(tick, period);
-    if (busy) return; // previous capture still in flight — drop this slot
+    stats.slots += 1;
+    if (busy) {
+      stats.skipped += 1;
+      return; // previous capture still in flight — drop this slot
+    }
     const wc = capture.get();
     if (!wc || wc.isDestroyed()) return;
     busy = true;
     try {
-      // capture.frame serves offscreen 'paint' images when provided —
-      // capturePage() on offscreen contents can hang and stall the pump.
-      const img = capture.frame ? await capture.frame(wc) : await wc.capturePage();
-      if (stopped || !img) return;
+      // capture.frameMeta serves offscreen 'paint' images plus a serial
+      // that changes only when pixels change; capture.frame/capturePage
+      // are the fallbacks (serial null → every frame encodes, as before).
+      const meta = capture.frameMeta
+        ? await capture.frameMeta(wc)
+        : { image: capture.frame ? await capture.frame(wc) : await wc.capturePage(), serial: null };
+      const img = meta?.image;
+      if (stopped || !img) {
+        stats.noFrame += 1;
+        return;
+      }
+      if (
+        wc === lastWc &&
+        meta.serial != null &&
+        meta.serial === lastSerial &&
+        lastJpeg
+      ) {
+        stats.reused += 1;
+        emit(lastJpeg);
+        return;
+      }
+      const t0 = performance.now();
       const s = img.getSize();
       const sized =
         s.width === cfg.width && s.height === cfg.height
           ? img
           : img.resize({ width: cfg.width, height: cfg.height });
-      capture.write(sized.toJPEG(80));
+      const jpeg = sized.toJPEG(80);
+      stats.encodeMs += performance.now() - t0;
+      stats.captured += 1;
+      stats.lastFrameBytes = jpeg.length;
+      lastJpeg = jpeg;
+      lastWc = wc;
+      lastSerial = meta.serial;
+      emit(jpeg);
     } catch {
       // window destroyed mid-capture — skip frame
     } finally {
@@ -218,6 +282,7 @@ function startFramePump(cfg, capture) {
 
   tick();
   return {
+    stats,
     stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
@@ -262,7 +327,10 @@ export function encoderOutputArgs(cfg, url) {
         ]);
   return [
     ...video,
-    "-vf", `scale=${cfg.width}:${cfg.height}:force_original_aspect_ratio=decrease,pad=${cfg.width}:${cfg.height}:(ow-iw)/2:(oh-ih)/2`,
+    // No -vf scale/pad: every input already produces exactly cfg.width ×
+    // cfg.height frames (the pump resizes to size; testsrc2 generates at
+    // size), so the filter was a per-frame no-op copy. Both targets and
+    // the capture window are 16:9, so aspect handling is unchanged.
     "-c:a", "aac",
     "-b:a", `${cfg.audioBitrate}k`,
     "-ar", "48000",

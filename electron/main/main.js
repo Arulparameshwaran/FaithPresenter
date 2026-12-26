@@ -31,6 +31,7 @@ import {
   createStreamCaptureWindow,
   createStreamLiveWindow,
   captureFrame,
+  captureFrameMeta,
 } from "../windows/captureWindow.js";
 
 // Packaged builds get a clean app name — package.json's "name" is a
@@ -245,12 +246,30 @@ function streamWebContents() {
   return null;
 }
 
-async function ensureStreamCaptureTarget() {
+async function ensureStreamCaptureTarget(cfg) {
   // The visible Stream Live window IS a valid capture target — never create
-  // a second hidden streamLive renderer while it is open.
+  // a second hidden streamLive renderer while it is open. It renders at its
+  // own size; the frame pump resizes to the stream resolution.
   if (streamLiveWindow && !streamLiveWindow.isDestroyed()) return;
-  if (streamCaptureWindow && !streamCaptureWindow.isDestroyed()) return;
-  streamCaptureWindow = await createStreamCaptureWindow();
+  if (streamCaptureWindow && !streamCaptureWindow.isDestroyed()) {
+    // Match the hidden window to the requested output resolution so frames
+    // are captured natively instead of upscaled from 720p. Only done at
+    // (re)start — resizing mid-stream would drop paints.
+    if (cfg && Number.isFinite(cfg.width) && Number.isFinite(cfg.height)) {
+      try {
+        const [w, h] = streamCaptureWindow.getContentSize();
+        if (w !== cfg.width || h !== cfg.height) {
+          streamCaptureWindow.setContentSize(cfg.width, cfg.height);
+        }
+      } catch { /* window mid-teardown — next start recreates it */ }
+    }
+    return;
+  }
+  streamCaptureWindow = await createStreamCaptureWindow(
+    cfg && Number.isFinite(cfg.width) && Number.isFinite(cfg.height)
+      ? { width: cfg.width, height: cfg.height }
+      : {}
+  );
   streamCaptureWindow.on("closed", () => {
     streamCaptureWindow = null;
   });
@@ -952,6 +971,7 @@ app.whenReady().then(async () => {
       ensure: ensureStreamCaptureTarget,
       get: streamWebContents,
       frame: captureFrame,
+      frameMeta: captureFrameMeta,
     },
   });
   recordingService = new RecordingService({

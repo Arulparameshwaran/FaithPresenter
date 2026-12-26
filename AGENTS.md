@@ -146,7 +146,7 @@ On Linux distros that block unprivileged user namespaces (Ubuntu 23.10+,
   `media:pptSlides` IPC → `electron/services/pptSlides.js` (loadPptx +
   listSlides in the main process, cached by file signature). Decks are
   geometry shots — resizable like images.
-- YouTube Live streaming (Phase 1, FFmpeg + RTMPS) —
+- YouTube Live streaming (Phase 1+3, FFmpeg + RTMPS) —
   `electron/services/streamService.js` owns one FFmpeg child process
   (`rtmps://a.rtmps.youtube.com/live2/<key>`, H.264/AAC, default 720p30
   ~3 Mbps). Lifecycle offline → connecting → live ⇄ reconnecting →
@@ -160,7 +160,15 @@ On Linux distros that block unprivileged user namespaces (Ubuntu 23.10+,
   written to ffmpeg stdin fd 0 with wallclock timestamps; program audio is
   interleaved Float32 PCM stereo 48 kHz on stdin fd 3 (`pipe:3`, `-re`
   paced, wallclock timestamps for A/V sync), fed by `StreamService.writeAudio`
-  from the `stream:audio` IPC (control/media windows only). The renderer
+  from the `stream:audio` IPC (control/media windows only). Phase 3:
+  encoder `"auto"` (the default) resolves via `resolveEncoder`/`verifyEncoder`
+  in ffmpeg.js — compile-list AND a real encode probe — with libx264
+  fallback (probe-time note + one-shot init-failure fallback in `_onExit`);
+  the frame pump dedups static frames via the offscreen paint `serial`
+  (`captureFrameMeta` in captureWindow.js — same serial ⇒ resend previous
+  JPEG, zero encode cost) and stdin backpressure uses a dynamic ~4-frame
+  cap with `stats.framesDropped`/`frames`/`queueBytes` diagnostics.
+  The renderer
   tap is `audioBus.setStreamTap` — an AudioWorklet (Blob-URL module for
   file:// compat, ScriptProcessorNode fallback) on the `streamLive` program
   bus post-EQ/reverb; MediaEngine enables it only while a program-source

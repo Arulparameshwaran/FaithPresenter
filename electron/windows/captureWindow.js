@@ -34,14 +34,20 @@ function offscreenWebPreferences() {
   return { ...streamWindowWebPreferences(), offscreen: true };
 }
 
-const latestFrames = new WeakMap(); // webContents → last painted NativeImage
+// webContents → { image: latest painted NativeImage, serial: paint count }
+// The serial increments on every 'paint' event, so consumers can tell an
+// unchanged frame (serial stable) from a new one without re-encoding.
+const latestFrames = new WeakMap();
 
 async function loadOffscreenRenderer(window, windowtype) {
   const wc = window.webContents;
   // 'paint' is the documented offscreen frame path — capturePage() on
   // offscreen contents can hang intermittently, which would stall the
   // ffmpeg frame pump forever (busy flag never clears).
-  wc.on("paint", (_e, _dirty, image) => latestFrames.set(wc, image));
+  wc.on("paint", (_e, _dirty, image) => {
+    const prev = latestFrames.get(wc);
+    latestFrames.set(wc, { image, serial: (prev?.serial || 0) + 1 });
+  });
   await loadRenderer(window, windowtype);
   wc.startPainting();
   hardenAppWindow(window);
@@ -54,9 +60,20 @@ async function loadOffscreenRenderer(window, windowtype) {
  * Returns null when no frame is available in time (pump skips the slot).
  */
 export function captureFrame(wc) {
+  return captureFrameMeta(wc).then((meta) => meta?.image || null);
+}
+
+/**
+ * Like captureFrame but also returns the paint `serial` — a monotonically
+ * increasing counter bumped on every offscreen 'paint' event. Two reads
+ * with the same serial guarantee identical pixels, letting frame pumps skip
+ * re-encoding (JPEG) static slides. Visible windows return serial null —
+ * capturePage() gives no change signal, so every frame counts as new.
+ */
+export function captureFrameMeta(wc) {
   if (!wc || wc.isDestroyed()) return Promise.resolve(null);
   if (typeof wc.isOffscreen !== "function" || !wc.isOffscreen()) {
-    return wc.capturePage();
+    return wc.capturePage().then((image) => ({ image, serial: null }));
   }
   const cached = latestFrames.get(wc);
   if (cached) return Promise.resolve(cached);
@@ -68,7 +85,10 @@ export function captureFrame(wc) {
     const onPaint = (_e, _dirty, image) => {
       clearTimeout(timer);
       wc.removeListener("paint", onPaint);
-      resolve(image);
+      const prev = latestFrames.get(wc);
+      const serial = (prev?.serial || 0) + 1;
+      latestFrames.set(wc, { image, serial });
+      resolve({ image, serial });
     };
     wc.on("paint", onPaint);
   });
@@ -81,10 +101,10 @@ export function captureFrame(wc) {
  * the local displays happen to show. Receives the same presenter/media
  * state broadcasts as real displays.
  */
-export async function createStreamCaptureWindow() {
+export async function createStreamCaptureWindow({ width = 1280, height = 720 } = {}) {
   const window = new BrowserWindow({
-    width: 1280,
-    height: 720,
+    width,
+    height,
     show: false,
     autoHideMenuBar: true,
     title: "Stream Capture",

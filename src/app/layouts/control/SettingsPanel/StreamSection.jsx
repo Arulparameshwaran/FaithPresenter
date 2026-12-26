@@ -130,7 +130,17 @@ export default function StreamSection() {
             up {Math.floor(stats.uptimeSec / 60)}:{String(stats.uptimeSec % 60).padStart(2, "0")}
             {" · "}{stats.fps} fps
             {stats.bitrateKbps ? ` · ${Math.round(stats.bitrateKbps / 100) / 10} Mbps` : ""}
+            {st?.encoder ? ` · ${st.encoder}` : ""}
           </div>
+        )}
+        {stats?.framesDropped > 0 && (
+          <div className={styles.streamStats}>
+            dropped {stats.framesDropped} frame{stats.framesDropped === 1 ? "" : "s"} (encoder behind)
+            {stats.frames?.reused ? ` · ${stats.frames.reused} static frames reused` : ""}
+          </div>
+        )}
+        {st?.encoderNote && (
+          <div className={styles.hint}>{st.encoderNote}</div>
         )}
         {st?.ingest && (state === "connecting" || state === "live" || state === "reconnecting") && (
           <div className={styles.streamStats}>
@@ -317,9 +327,10 @@ export default function StreamSection() {
             onChange={(e) => saveSettings({ encoder: e.target.value })}
           >
             {ENCODERS.map((e) => {
-              // encoders[] comes from `ffmpeg -encoders` — a build without
-              // the hardware encoder can't use it even though it's listed.
-              const detected = ffmpeg.checking || !Array.isArray(ffmpeg.encoders) || ffmpeg.encoders.includes(e.id);
+              // "auto" is always available; real encoders come from
+              // `ffmpeg -encoders` — a build without the encoder can't use
+              // it even though it's listed.
+              const detected = e.id === "auto" || ffmpeg.checking || !Array.isArray(ffmpeg.encoders) || ffmpeg.encoders.includes(e.id);
               return (
                 <option key={e.id} value={e.id} disabled={!detected}>
                   {e.label}{detected ? "" : " (not in this FFmpeg build)"}

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { app } from "electron";
-import { findFfmpeg } from "./ffmpeg.js";
+import { findFfmpeg, resolveEncoder, verifyEncoder } from "./ffmpeg.js";
 import {
   credentialStatus,
   getStreamKey,
@@ -15,6 +15,7 @@ import {
   createProgramSource,
   encoderOutputArgs,
 } from "./streamSources.js";
+import { isHardwareEncoder } from "./encoders.js";
 
 /**
  * YouTube Live streaming service — owns the FFmpeg child process and its
@@ -111,7 +112,10 @@ export class StreamService {
     this.stopRequested = false;
     this.lastError = "";
     this.liveAt = 0;
-    this.stats = { outTimeSec: 0, fps: 0, bitrateKbps: 0, speed: 1, audioDropped: 0, videoStarted: false };
+    this.stats = { outTimeSec: 0, fps: 0, bitrateKbps: 0, speed: 1, audioDropped: 0, videoStarted: false, framesDropped: 0 };
+    this.encoderUsed = "";
+    this.encoderNote = "";
+    this.encoderFallbackUsed = false;
     // Ingest-evidence ladder parsed from ffmpeg's debug-level [rtmp @]/[tcp @]
     // log lines. Local encode progress (stats.outTimeSec) is NOT proof that
     // YouTube is receiving — these flags are the protocol-level evidence.
@@ -148,9 +152,24 @@ export class StreamService {
         this.state === "live" || this.state === "connecting" || this.state === "reconnecting"
           ? {
               ...this.stats,
+              // Live frame-pump counters (program source only) — capture
+              // cadence, JPEG-encode reuse, and queue depth for diagnostics.
+              frames: this.source?.stats
+                ? {
+                    captured: this.source.stats.captured,
+                    reused: this.source.stats.reused,
+                    skipped: this.source.stats.skipped,
+                    noFrame: this.source.stats.noFrame,
+                    encodeMsTotal: Math.round(this.source.stats.encodeMs),
+                    lastFrameKB: Math.round((this.source.stats.lastFrameBytes || 0) / 1024),
+                  }
+                : null,
+              queueBytes: this.proc?.stdin?.writableLength ?? 0,
               uptimeSec: this.liveAt ? Math.round((Date.now() - this.liveAt) / 1000) : 0,
             }
           : null,
+      encoder: this.encoderUsed || null,
+      encoderNote: this.encoderNote || null,
       link: { ...this.link },
       ingest: ingestLevel(this.link, this.stats.outTimeSec > 0),
       canStart: this.state === "offline" || this.state === "error",
@@ -198,19 +217,54 @@ export class StreamService {
         `FFmpeg not found${this.ffmpeg.error ? ` (${this.ffmpeg.error})` : ""} — install ffmpeg and restart`
       );
     }
-    // Hardware encoders must exist in this ffmpeg build — presence in the
-    // UI whitelist does not imply the binary was compiled with them.
-    if (cfg.encoder !== "libx264" && !(this.ffmpeg.encoders || []).includes(cfg.encoder)) {
+    // "auto" resolves below; explicit encoders must exist in this ffmpeg
+    // build — presence in the UI whitelist does not imply the binary was
+    // compiled with them.
+    if (
+      cfg.encoder !== "auto" &&
+      cfg.encoder !== "libx264" &&
+      !(this.ffmpeg.encoders || []).includes(cfg.encoder)
+    ) {
       throw new Error(
         `Encoder "${cfg.encoder}" is not available in this FFmpeg build — choose Software (x264) or another detected encoder`
       );
     }
-    this.settings = cfg;
+    // Enter "connecting" BEFORE the encoder probe awaits — otherwise two
+    // rapid start() calls could both pass the state guard while probing.
+    // stop() during the probe sets stopRequested, which _spawn honors.
+    this._setState("connecting");
+    // Resolve "auto" (and verify explicit hardware picks) to a concrete
+    // encoder. A compile-listed encoder can still fail at runtime (missing
+    // driver/device), so hardware selections are probe-verified with a real
+    // encode before we commit — falling back to libx264 with a note rather
+    // than burning the connect timeout on a dead encoder.
+    this.encoderNote = "";
+    let resolvedEncoder = cfg.encoder;
+    if (cfg.encoder === "auto") {
+      const r = await resolveEncoder({
+        ffmpegPath: this.ffmpeg.path,
+        encoders: this.ffmpeg.encoders,
+        requested: "auto",
+      });
+      resolvedEncoder = r.encoder;
+      if (r.probed.length) {
+        this.encoderNote = `Hardware encoder(s) ${r.probed.join(", ")} listed but failed verification — using ${resolvedEncoder}`;
+      }
+    } else if (isHardwareEncoder(cfg.encoder)) {
+      const ok = await verifyEncoder(this.ffmpeg.path, cfg.encoder);
+      if (!ok) {
+        resolvedEncoder = "libx264";
+        this.encoderNote = `Encoder "${cfg.encoder}" failed verification on this machine — using Software (x264)`;
+      }
+    }
+    this.settings = cfg; // user's choice (incl. "auto") is what persists
     saveSettingsFile(cfg);
-    this.session = { key, url, cfg };
+    this.session = { key, url, cfg: { ...cfg, encoder: resolvedEncoder } };
+    this.encoderUsed = resolvedEncoder;
+    this.encoderFallbackUsed = false;
     this.attempt = 0;
     this.lastError = "";
-    this.stats = { outTimeSec: 0, fps: 0, bitrateKbps: 0, speed: 1, audioDropped: 0, videoStarted: false };
+    this.stats = { outTimeSec: 0, fps: 0, bitrateKbps: 0, speed: 1, audioDropped: 0, videoStarted: false, framesDropped: 0 };
     await this._spawn();
     return this.getStatus();
   }
@@ -262,6 +316,8 @@ export class StreamService {
     if (this.stopRequested || !this.session) {
       // Abort consumes the stop request so the next start() isn't blocked.
       this.stopRequested = false;
+      this.session = null; // don't keep the key in memory after an aborted start
+      this._setState("offline");
       return;
     }
     this.attempt += 1;
@@ -296,7 +352,9 @@ export class StreamService {
     // prepared — bail out before launching FFmpeg.
     if (this.stopRequested || !this.session) {
       this.stopRequested = false;
+      this.session = null;
       this._closeSource();
+      this._setState("offline");
       return;
     }
 
@@ -433,6 +491,27 @@ export class StreamService {
       return;
     }
 
+    // Encoder initialization failure on a hardware pick (driver present at
+    // probe time but the real session args rejected, GPU busy, etc.) —
+    // drop to libx264 for the remaining attempts instead of retrying a
+    // dead encoder. Bounded: happens at most once per start().
+    if (
+      !this.encoderFallbackUsed &&
+      isHardwareEncoder(this.session?.cfg?.encoder) &&
+      this.attempt < MAX_ATTEMPTS &&
+      this.session &&
+      this.stderrTail.some((l) =>
+        /error while opening encoder|cannot load|error initializing|no capable devices|device creation failed|unknown encoder|avcodec_open2/i.test(l)
+      )
+    ) {
+      this.encoderFallbackUsed = true;
+      const bad = this.session.cfg.encoder;
+      this.session.cfg = { ...this.session.cfg, encoder: "libx264" };
+      this.encoderUsed = "libx264";
+      this.encoderNote = `Encoder "${bad}" failed to initialize — fell back to Software (x264)`;
+      this.lastError = "";
+    }
+
     // Unexpected termination while connecting or live. Debug-level logs are
     // noisy — prefer an actual error line over shutdown chatter.
     const interesting = [...this.stderrTail].reverse();
@@ -489,14 +568,27 @@ export class StreamService {
   _writeStdin(buf) {
     const p = this.proc;
     if (!p || !p.stdin || p.stdin.destroyed) return false;
-    if (p.stdin.writableLength > 8 * 1024 * 1024) return false; // drop frame
+    // Bounded queue: the cap scales with the observed frame size (~4 frames
+    // of buffering, clamped to [256 KB, 2 MB]). Past it we DROP the frame —
+    // for live video a stale slide arriving seconds late is worse than a
+    // gap, and an unbounded queue is how latency accumulates over long
+    // sessions. A typical 1080p JPEG is ~300–500 KB, so the cap lands near
+    // 1.2–2 MB ≈ 3–5 frames ≈ ~150 ms of slack.
+    const frameBytes = this.source?.stats?.lastFrameBytes || 384 * 1024;
+    const cap = Math.min(2 * 1024 * 1024, Math.max(256 * 1024, frameBytes * 4));
+    if (p.stdin.writableLength > cap) {
+      this.stats.framesDropped += 1;
+      return false;
+    }
     try {
-      const ok = p.stdin.write(buf);
-      if (ok && !this.stats.videoStarted) {
+      // write() returning false only means "kernel buffer full" — the
+      // bytes are still queued for delivery, so the frame is NOT dropped.
+      p.stdin.write(buf);
+      if (!this.stats.videoStarted) {
         this.stats.videoStarted = true;
         this.emit(true); // wake the renderer's audio tap promptly
       }
-      return ok;
+      return true;
     } catch {
       return false;
     }

@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { app, dialog } from "electron";
-import { findFfmpeg } from "./ffmpeg.js";
+import { findFfmpeg, verifyEncoder } from "./ffmpeg.js";
 import { isHardwareEncoder, pickHardwareEncoder } from "./encoders.js";
 import { supportsProcessPause, defaultRecordingFolder } from "../platform/index.js";
 import {
@@ -248,6 +248,13 @@ export class RecordingService {
     this.stopPromise = null;
     this.captureUnavailableSince = 0;
     this.encoder = settings.mode === "audioVideo" ? this.ffmpeg.encoder || "libx264" : "libx264";
+    // The auto-picked hardware encoder is compile-listed, not verified —
+    // probe it with a real encode so a listed-but-broken encoder (missing
+    // driver/device) doesn't fail the recording start. Cached per binary.
+    if (settings.mode === "audioVideo" && isHardwareEncoder(this.encoder)) {
+      const ok = await verifyEncoder(this.ffmpeg.path, this.encoder);
+      if (!ok) this.encoder = "libx264";
+    }
     this.recording = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       settings,
@@ -264,7 +271,7 @@ export class RecordingService {
       try {
         await this.spawnEncoder();
       } catch (err) {
-        if (this.encoder !== "h264_qsv" || this.recording.fallbackUsed) throw err;
+        if (!isHardwareEncoder(this.encoder) || this.recording.fallbackUsed) throw err;
         this.recording.fallbackUsed = true;
         this.encoder = "libx264";
         this.lastError = "";
@@ -534,7 +541,7 @@ export class RecordingService {
           this.startFramePump();
           this.emit();
         })
-        .catch((err) => this.fail(new Error(`Quick Sync failed and software encoding could not start: ${err.message}`)));
+        .catch((err) => this.fail(new Error(`Hardware encoder failed and software encoding could not start: ${err.message}`)));
       return;
     }
     this.stopFramePump();
