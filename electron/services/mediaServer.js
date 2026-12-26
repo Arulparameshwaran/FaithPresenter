@@ -36,9 +36,11 @@ const SERVABLE_EXT = new Set(Object.keys(MIME));
 // Origins allowed to read media via CORS (Web Audio taps, fetch()). The
 // app renderers are the only legitimate consumers; the bearer token is the
 // primary control, this is defence-in-depth against drive-by browser pages.
-const isDev = !process.env.APP_PACKAGED;
+// APP_PACKAGED is set by main.js from app.isPackaged — evaluated lazily so
+// the module stays importable in plain-Node tests (no electron dependency).
+const isDev = () => !process.env.APP_PACKAGED;
 const ALLOWED_ORIGINS = new Set(["null"]); // file:// renderers send Origin: null
-if (isDev) ALLOWED_ORIGINS.add("http://localhost:5173");
+const DEV_ORIGIN = "http://localhost:5173";
 
 function contentType(filePath) {
   return MIME[path.extname(filePath).toLowerCase()] || "application/octet-stream";
@@ -149,7 +151,8 @@ export class MediaServer {
   _corsHeaders(req, res) {
     const origin = req.headers.origin;
     if (origin == null) return true; // non-browser client — token still required
-    if (!ALLOWED_ORIGINS.has(origin)) return false;
+    const allowed = ALLOWED_ORIGINS.has(origin) || (isDev() && origin === DEV_ORIGIN);
+    if (!allowed) return false;
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
     return true;

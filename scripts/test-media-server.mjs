@@ -19,6 +19,10 @@ const linkPng = path.join(dir, "link.png");
 symlinkSync("/etc/passwd", linkPng); // resolves outside, wrong ext anyway
 const secretPng = path.join(dir, "secret.png");
 writeFileSync(secretPng, "not approved");
+// Unicode (Tamil) + spaces + shell-special chars — must round-trip through
+// urlFor/encodeURIComponent and the server's URL parsing unchanged.
+const unicodeFile = path.join(dir, "பாடல்uploads Final (v2) &-more.PNG");
+writeFileSync(unicodeFile, Buffer.alloc(32, 9));
 
 const server = new MediaServer();
 await server.start();
@@ -127,6 +131,14 @@ try {
     });
     assert.equal(r.status, 206);
     assert.equal(r.body.length, 10);
+  });
+
+  // Unicode/space filenames round-trip via urlFor + token auth.
+  server.registerPath(unicodeFile);
+  await check("unicode + spaces filename serves 200", async () => {
+    const r = await get(server.urlFor(unicodeFile).replace(server.base, ""), { token: goodToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.length, 32);
   });
 
   // registerPathsIn deep-scan approves shot payloads.

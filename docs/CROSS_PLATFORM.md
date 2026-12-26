@@ -4,8 +4,8 @@ Branch: `OS/Compatablity`. Goal: Windows 10/11 x64, macOS (arm64 + x64),
 Linux x64 — one codebase, platform specifics behind `electron/platform/`.
 
 Execution order (per plan):
-1. Platform abstraction — **in progress**
-2. Filesystem and media compatibility
+1. Platform abstraction — **done**
+2. Filesystem and media compatibility — **done (code); device testing pending**
 3. Multi-monitor compatibility
 4. Audio/video compatibility (camera, mic, recording, streaming)
 5. Production packaging (electron-builder: NSIS, DMG, AppImage, DEB)
@@ -61,9 +61,22 @@ Execution order (per plan):
 - `recordingService` pause/resume gated on `supportsProcessPause`.
 - New test: `scripts/test-platform.mjs` (`npm run test:platform`).
 
+### Step 2 — Filesystem and media compatibility (done)
+- Audited all path handling: `app.getPath()` everywhere, `path.join`,
+  `encodeURIComponent` on media URLs, `realpathSync` allowlist — already
+  portable. `TextTabs.jsx` already splits filenames on both separators.
+- Added Unicode/spaces filename round-trip check to `test-media-server.mjs`.
+- **Fixed latent packaging bug**: `APP_PACKAGED` was never set, so a
+  packaged build would have run in "dev mode" — `isAppRendererUrl` would
+  reject every file:// IPC call and the media server would allow the
+  localhost origin. Now `main.js` sets `APP_PACKAGED` from
+  `app.isPackaged`, and both consumers evaluate it lazily (mediaServer
+  stays importable in plain-Node tests).
+- Not verifiable on Linux: Windows long paths (>260 chars), case-
+  insensitive FS edge cases, macOS TCC-protected folders (Desktop/
+  Documents may prompt or deny).
+
 ## Remaining work (honest list)
-- Step 2: audit `mediaUrl()` encoding, Unicode/Tamil filenames, recording
-  folder edge cases.
 - Step 3: display hot-plug on Win/mac, fullscreen quirks, `display.id`
   stability assumptions.
 - Step 4: camera/mic device enumeration on each OS, encoder autodetect

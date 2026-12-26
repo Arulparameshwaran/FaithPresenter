@@ -894,6 +894,10 @@ function registerIpc() {
 }
 
 app.whenReady().then(async () => {
+  // Packaged builds must be detectable by config/renderer.js and
+  // mediaServer.js — they key dev-vs-prod behavior off APP_PACKAGED.
+  if (app.isPackaged) process.env.APP_PACKAGED = "1";
+
   // Explicit permission policy — deny everything except camera/mic capture,
   // which the media layers (camera shots, mic/audio shots, device pickers)
   // genuinely need via getUserMedia. Only our own app-renderer windows may
