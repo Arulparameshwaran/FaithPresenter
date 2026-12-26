@@ -8,7 +8,8 @@ Execution order (per plan):
 2. Filesystem and media compatibility — **done (code); device testing pending**
 3. Multi-monitor compatibility — **audit done; device testing pending**
 4. Audio/video compatibility — **encoder autodetect done; device testing pending**
-5. Production packaging (electron-builder: NSIS, DMG, AppImage, DEB)
+5. Production packaging — **configured; Linux artifacts built locally,
+   Win/mac artifacts built unsigned, DMG/NSIS need native CI runners**
 
 ## Compatibility assessment (audit of `electron/` + `src/`)
 
@@ -112,9 +113,42 @@ Execution order (per plan):
   + Microphone TCC strings are a packaging-step requirement.
 - NOT done: VAAPI (needs per-distro `-vaapi_device` plumbing — follow-up).
 
+### Step 5 — Production packaging (done, partially verified)
+- Added `electron-builder@26.18.1` (devDep) + `electron-builder.yml`:
+  - **Linux**: AppImage + deb, `executableName: faithpresenter`,
+    maintainer, `syncDesktopName`. **Built locally**: `FaithPresenter-0.0.0.AppImage`
+    (134 MB) + `.deb` (104 MB) in `release/`.
+  - **Windows**: NSIS (oneClick:false, custom install dir) + portable.
+    `win-unpacked/FaithPresenter.exe` and `FaithPresenter-0.0.0-win.zip`
+    (150 MB) built on Linux; NSIS `.exe` installer requires Wine or a
+    Windows runner — **CI only**.
+  - **macOS**: dmg + zip, arm64 + x64, hardenedRuntime + entitlements
+    (`build/entitlements.mac.plist`), `NSCameraUsageDescription` /
+    `NSMicrophoneUsageDescription` in extendInfo, `LSMinimumSystemVersion 11.0`.
+    Unsigned `*-mac.zip` built on Linux; **DMG needs macOS** (`sips`).
+- `build/icon.png` (512²) — electron-builder auto-converts to .ico/.icns.
+- Packaged app name: `app.setName("FaithPresenter")` when `app.isPackaged`
+  (package.json `name` is the dev-artifact "faithpresenter.json" and would
+  otherwise leak into `%APPDATA%` / `~/Library/Application Support`).
+- FFmpeg bundling: `ffmpegCandidates()` probes `resourcesPath/ffmpeg/`
+  first; `extraResources` hook is commented in the yml — drop verified
+  per-OS binaries into `vendor/ffmpeg/` via CI to enable bundling.
+- `.github/workflows/release.yml`: matrix build on windows/macos/ubuntu
+  runners, artifact upload, tag-driven GitHub release. Signing via
+  `CSC_LINK`/`CSC_KEY_PASSWORD`, notarization via `APPLE_*` secrets.
+- `npm run dist:linux|dist:win|dist:mac|dist` scripts added.
+- Verified locally: `npm run lint`, `npm run build`, all `test:*` scripts,
+  `electron-builder --dir`, `--linux`, `--win zip`, `--mac` (zips only).
+
 ## Remaining work (honest list)
-- Step 5: electron-builder config for win/nsis, mac/dmg+pkg (arm64+x64),
-  linux AppImage+deb; icons (.ico/.icns); `APP_PACKAGED` fix;
-  Info.plist permission strings; signing/notarization via env/CI secrets.
-- CI: add GitHub Actions matrix (windows-latest, macos-latest,
-  ubuntu-latest) once packaging config exists.
+- **Before distributing**: real-device testing on Windows 10/11 and
+  macOS (camera/mic permissions, fullscreen displays, FFmpeg record/
+  stream, install/uninstall behavior). Nothing here has run on those OSes.
+- Decide FFmpeg distribution: bundle verified binaries via extraResources
+  or document per-OS install (winget/brew/apt) + FFMPEG_PATH.
+- macOS: create Developer ID cert + notarytool secrets; verify TCC prompts
+  for camera/mic on first use.
+- Windows: code-signing cert (SmartScreen warning otherwise).
+- Optional: bump version from 0.0.0; add auto-update (electron-updater)
+  if desired — latest-linux.yml is already emitted.
+- VAAPI encoder support (Linux) deferred — needs per-distro device args.

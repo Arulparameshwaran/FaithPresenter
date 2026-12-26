@@ -2,6 +2,9 @@
   "name": "faithpresenter.json",
   "private": true,
   "version": "0.0.0",
+  "description": "Worship and Bible presentation software",
+  "author": "FaithPresenter",
+  "desktopName": "faithpresenter",
   "type": "module",
   "main": "electron/main/main.js",
   "scripts": {
@@ -16,6 +19,11 @@
     "test:stream": "node scripts/test-stream-config.mjs",
     "test:security": "node scripts/test-media-server.mjs",
     "test:platform": "node scripts/test-platform.mjs",
+    "dist": "npm run build && electron-builder",
+    "dist:dir": "npm run build && electron-builder --dir",
+    "dist:linux": "npm run build && electron-builder --linux",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:mac": "npm run build && electron-builder --mac",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -30,6 +38,7 @@
     "@vitejs/plugin-react": "^6.0.3",
     "concurrently": "^9.2.4",
     "electron": "^42.11.18",
+    "electron-builder": "^26.18.1",
     "eslint": "^10.6.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.3",

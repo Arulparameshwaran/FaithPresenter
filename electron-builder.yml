@@ -1,0 +1,64 @@
+appId: com.faithpresenter.app
+productName: FaithPresenter
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - electron/**
+  - package.json
+  - "!**/*.map"
+  - "!**/*.md"
+asar: true
+npmRebuild: false
+# FFmpeg is intentionally NOT bundled yet — binaries are per-OS/arch and
+# must come from a verified source. ffmpegCandidates() already probes
+# resourcesPath/ffmpeg/ first, so a later CI step can drop binaries into
+# extraResources without code changes. Until then FFmpeg comes from
+# FFMPEG_PATH, PATH, or the OS package manager.
+# extraResources:
+#   - from: vendor/ffmpeg/${os}/${arch}
+#     to: ffmpeg
+win:
+  target:
+    - nsis
+    - portable
+  icon: build/icon.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: FaithPresenter
+  artifactName: FaithPresenter-Setup-${version}.${ext}
+portable:
+  artifactName: FaithPresenter-Portable-${version}.${ext}
+mac:
+  category: public.app-category.entertainment
+  icon: build/icon.png
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSCameraUsageDescription: FaithPresenter uses the camera for camera shots in your presentations.
+    NSMicrophoneUsageDescription: FaithPresenter uses the microphone for audio and microphone shots in your presentations.
+    LSMinimumSystemVersion: "11.0"
+dmg:
+  artifactName: FaithPresenter-${version}.${ext}
+linux:
+  target:
+    - AppImage
+    - deb
+  category: AudioVideo
+  executableName: faithpresenter
+  maintainer: FaithPresenter
+  syncDesktopName: true
+  icon: build/icon.png
+  artifactName: FaithPresenter-${version}.${ext}
+deb:
+  artifactName: FaithPresenter-${version}.${ext}
+appImage:
+  artifactName: FaithPresenter-${version}.${ext}
+# Signing/notarization via CI secrets — never commit certificates.
+# win:   CSC_LINK / CSC_KEY_PASSWORD (env)
+# mac:   CSC_LINK / CSC_KEY_PASSWORD, APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD /
+#        APPLE_TEAM_ID (notarize via notarytool), or AC_API_KEY_*.

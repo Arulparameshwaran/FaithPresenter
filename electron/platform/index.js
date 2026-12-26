@@ -55,6 +55,11 @@ export const ffmpegSystemDirs = isWindows
 export function ffmpegCandidates(env = process.env) {
   const candidates = [];
   if (env.FFMPEG_PATH) candidates.push(env.FFMPEG_PATH);
+  // Packaged builds may ship ffmpeg via extraResources → resourcesPath.
+  // Probed before system dirs so a bundled binary wins over PATH installs.
+  if (process.resourcesPath) {
+    candidates.push(path.join(process.resourcesPath, "ffmpeg", ffmpegExe));
+  }
   for (const dir of ffmpegSystemDirs) {
     candidates.push(path.join(dir, ffmpegExe));
   }

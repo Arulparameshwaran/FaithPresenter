@@ -33,6 +33,12 @@ import {
   captureFrame,
 } from "../windows/captureWindow.js";
 
+// Packaged builds get a clean app name — package.json's "name" is a
+// dev-artifact ("faithpresenter.json") and would leak into userData paths
+// like %APPDATA%/faithpresenter.json on Windows. Dev keeps the old dir so
+// existing settings are preserved.
+if (app.isPackaged) app.setName("FaithPresenter");
+
 let controlWindow;
 let displayWindows = [];
 const displayWindowMap = new Map(); // display.id -> BrowserWindow

@@ -1,0 +1,76 @@
+name: Release builds
+
+# Cross-platform packaging (Phase 2 step 5). Runs on native runners —
+# NSIS installers need Windows, DMG/pkg need macOS, AppImage/deb build
+# anywhere but are produced here on Ubuntu for consistency.
+#
+# Signing/notarization secrets (configure in repo settings, never commit):
+#   WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD   — Windows code-signing cert
+#   MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD   — macOS Developer ID cert
+#   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID — notarytool
+#   GH_TOKEN is provided automatically for releases.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            command: dist:win
+            artifact: faithpresenter-windows
+          - os: macos-latest
+            command: dist:mac
+            artifact: faithpresenter-macos
+          - os: ubuntu-latest
+            command: dist:linux
+            artifact: faithpresenter-linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # electron-builder reads CSC_LINK/CSC_KEY_PASSWORD for code signing
+      # and APPLE_* for notarization automatically when present.
+      - name: Build (${{ matrix.os }})
+        run: npm run ${{ matrix.command }}
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Upload all release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-all
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+          if-no-files-found: ignore
+
+      - name: Publish GitHub release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.AppImage
+            release/*.deb
+            release/*.dmg
+            release/*.zip
+            release/*.exe

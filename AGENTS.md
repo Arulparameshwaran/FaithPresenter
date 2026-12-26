@@ -6,6 +6,10 @@ Electron + React + Vite worship/bible presentation app.
 - Dev: `npm run dev` (vite) — Electron loads `http://localhost:5173/?window=<type>`
 - Desktop: `npm run start` (vite + electron)
 - Lint: `npm run lint` · Build: `npm run build`
+- Packaging: `npm run dist:linux|dist:win|dist:mac` (electron-builder,
+  config in `electron-builder.yml`, icons in `build/`). NSIS installers
+  and DMG/pkg require Windows/macOS runners (see
+  `.github/workflows/release.yml`); Linux builds work anywhere.
 
 Note: if `ELECTRON_RUN_AS_NODE=1` is set in the environment (e.g. launched
 from another Electron app), unset it before running `electron .`.
